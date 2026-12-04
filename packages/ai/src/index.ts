@@ -31,6 +31,17 @@ export interface AiClient {
   summarizeConversation(priorSummary: string | null, userMessage: string, reply: string): Promise<string>;
 }
 
+function rerankPrompt(query: string, cand: string[]): string {
+  const passages = cand
+    .map((d, i) => `[${i + 1}] ${d.replace(/\s+/g, " ").slice(0, 400)}`)
+    .join("\n");
+  return (
+    `Rank the passages by how well each helps answer the question, most relevant first.\n` +
+    `Reply with ONLY the passage numbers separated by commas (e.g. "3, 1, 5"); omit ` +
+    `passages that are not relevant.\n\nQuestion: ${query}\n\nPassages:\n${passages}`
+  );
+}
+
 export function createAiClient(): AiClient {
   const models = resolveModels(env);
   return {
@@ -59,37 +70,20 @@ export function createAiClient(): AiClient {
       return { text, tokens: usage?.totalTokens ?? 0 };
     },
     async rerank(query, docs, opts) {
-      if (opts?.onlyRelevant) {
-        if (docs.length === 0) return [];
-        const cand = docs.slice(0, opts.limit ?? 40);
-        const passages = cand
-          .map((d, i) => `[${i + 1}] ${d.replace(/\s+/g, " ").slice(0, 400)}`)
-          .join("\n");
-        // No try/catch: relevant-only callers must see failures rather than a silent fallback.
-        const { text } = await generateText({
-          model: models.rerank,
-          prompt:
-            `Rank the passages by how well each helps answer the question, most relevant first.\n` +
-            `Reply with ONLY the passage numbers separated by commas (e.g. "3, 1, 5"); omit ` +
-            `passages that are not relevant.\n\nQuestion: ${query}\n\nPassages:\n${passages}`,
-        });
+      const onlyRelevant = opts?.onlyRelevant === true;
+      if (onlyRelevant && docs.length === 0) return [];
+      // LLM cross-encoder-style reranker: a fast model orders the fused candidates by relevance.
+      // Default mode improves precision over RRF alone and falls back to the input order if the call
+      // fails. Relevant-only mode keeps just the listed passages and lets failures propagate.
+      if (!onlyRelevant && docs.length <= 1) return docs.map((_, index) => ({ index, score: 1 }));
+      const cand = docs.slice(0, onlyRelevant ? (opts?.limit ?? 40) : 16);
+      const prompt = rerankPrompt(query, cand);
+      if (onlyRelevant) {
+        const { text } = await generateText({ model: models.rerank, prompt });
         return rankRelevantOnly(text, cand.length);
       }
-      // LLM cross-encoder-style reranker: a fast model orders the fused candidates by relevance.
-      // Improves precision over RRF alone; falls back to the input order if the call fails.
-      if (docs.length <= 1) return docs.map((_, index) => ({ index, score: 1 }));
-      const cand = docs.slice(0, 16);
-      const passages = cand
-        .map((d, i) => `[${i + 1}] ${d.replace(/\s+/g, " ").slice(0, 400)}`)
-        .join("\n");
       try {
-        const { text } = await generateText({
-          model: models.rerank,
-          prompt:
-            `Rank the passages by how well each helps answer the question, most relevant first.\n` +
-            `Reply with ONLY the passage numbers separated by commas (e.g. "3, 1, 5"); omit ` +
-            `passages that are not relevant.\n\nQuestion: ${query}\n\nPassages:\n${passages}`,
-        });
+        const { text } = await generateText({ model: models.rerank, prompt });
         return rankFromList(text, cand.length);
       } catch {
         return docs.map((_, index) => ({ index, score: 1 - index * 1e-6 }));

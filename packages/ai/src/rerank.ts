@@ -7,15 +7,8 @@ export interface RerankHit { index: number; score: number; }
  * ordering even if the model drops or mangles some indices.
  */
 export function rankFromList(reply: string, n: number): RerankHit[] {
-  const seen = new Set<number>();
-  const out: RerankHit[] = [];
-  for (const m of reply.match(/\d+/g) ?? []) {
-    const index = Number(m) - 1; // reply is 1-based
-    if (index >= 0 && index < n && !seen.has(index)) {
-      seen.add(index);
-      out.push({ index, score: 1 - out.length * 1e-3 });
-    }
-  }
+  const out = rankRelevantOnly(reply, n);
+  const seen = new Set(out.map((h) => h.index));
   for (let i = 0; i < n; i++) if (!seen.has(i)) out.push({ index: i, score: 1e-6 * (n - i) });
   return out;
 }
