@@ -1,12 +1,20 @@
 import { embedMany, generateText } from "ai";
 import { env } from "@gr/config";
 import { resolveModels } from "./models.js";
-import { rankFromList, type RerankHit } from "./rerank.js";
+import { rankFromList, rankRelevantOnly, type RerankHit } from "./rerank.js";
 import { cleanTitle } from "./title.js";
 import { parseMemories } from "./memory.js";
 import { cleanSummary } from "./summary.js";
 
 export type { RerankHit };
+export { rankRelevantOnly };
+
+export interface RerankOptions {
+  /** Keep only passages the model lists (no omitted-appended fallback); failures propagate. */
+  onlyRelevant?: boolean;
+  /** Max candidates sent to the model in relevant-only mode (default 40). */
+  limit?: number;
+}
 
 export interface AiClient {
   embed(texts: string[]): Promise<number[][]>;
@@ -14,13 +22,24 @@ export interface AiClient {
   tag(content: string): Promise<string[]>;
   /** Grounded answer over numbered context blocks. */
   answer(question: string, contexts: string[]): Promise<{ text: string; tokens: number }>;
-  rerank(query: string, docs: string[]): Promise<RerankHit[]>;
+  rerank(query: string, docs: string[], opts?: RerankOptions): Promise<RerankHit[]>;
   /** A short (≤6-word) title for a conversation, from its opening question. */
   titleConversation(firstMessage: string): Promise<string>;
   /** 0-3 durable facts/preferences about the user, distilled from one exchange. */
   extractMemories(userMessage: string, reply: string): Promise<string[]>;
   /** A short running summary of a conversation, updated from the latest exchange, for recall. */
   summarizeConversation(priorSummary: string | null, userMessage: string, reply: string): Promise<string>;
+}
+
+function rerankPrompt(query: string, cand: string[]): string {
+  const passages = cand
+    .map((d, i) => `[${i + 1}] ${d.replace(/\s+/g, " ").slice(0, 400)}`)
+    .join("\n");
+  return (
+    `Rank the passages by how well each helps answer the question, most relevant first.\n` +
+    `Reply with ONLY the passage numbers separated by commas (e.g. "3, 1, 5"); omit ` +
+    `passages that are not relevant.\n\nQuestion: ${query}\n\nPassages:\n${passages}`
+  );
 }
 
 export function createAiClient(): AiClient {
@@ -50,22 +69,21 @@ export function createAiClient(): AiClient {
       });
       return { text, tokens: usage?.totalTokens ?? 0 };
     },
-    async rerank(query, docs) {
+    async rerank(query, docs, opts) {
+      const onlyRelevant = opts?.onlyRelevant === true;
+      if (onlyRelevant && docs.length === 0) return [];
       // LLM cross-encoder-style reranker: a fast model orders the fused candidates by relevance.
-      // Improves precision over RRF alone; falls back to the input order if the call fails.
-      if (docs.length <= 1) return docs.map((_, index) => ({ index, score: 1 }));
-      const cand = docs.slice(0, 16);
-      const passages = cand
-        .map((d, i) => `[${i + 1}] ${d.replace(/\s+/g, " ").slice(0, 400)}`)
-        .join("\n");
+      // Default mode improves precision over RRF alone and falls back to the input order if the call
+      // fails. Relevant-only mode keeps just the listed passages and lets failures propagate.
+      if (!onlyRelevant && docs.length <= 1) return docs.map((_, index) => ({ index, score: 1 }));
+      const cand = docs.slice(0, onlyRelevant ? (opts?.limit ?? 40) : 16);
+      const prompt = rerankPrompt(query, cand);
+      if (onlyRelevant) {
+        const { text } = await generateText({ model: models.rerank, prompt });
+        return rankRelevantOnly(text, cand.length);
+      }
       try {
-        const { text } = await generateText({
-          model: models.rerank,
-          prompt:
-            `Rank the passages by how well each helps answer the question, most relevant first.\n` +
-            `Reply with ONLY the passage numbers separated by commas (e.g. "3, 1, 5"); omit ` +
-            `passages that are not relevant.\n\nQuestion: ${query}\n\nPassages:\n${passages}`,
-        });
+        const { text } = await generateText({ model: models.rerank, prompt });
         return rankFromList(text, cand.length);
       } catch {
         return docs.map((_, index) => ({ index, score: 1 - index * 1e-6 }));

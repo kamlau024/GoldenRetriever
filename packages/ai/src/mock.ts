@@ -18,7 +18,7 @@ export function createMockAiClient(): AiClient {
     async answer(question, contexts) {
       return { text: contexts.length ? `Answer [1]` : "I don't have anything saved about that.", tokens: 42 };
     },
-    async rerank(_query, docs): Promise<RerankHit[]> {
+    async rerank(_query, docs, _opts): Promise<RerankHit[]> {
       return docs.map((_, index) => ({ index, score: 1 - index * 1e-6 }));
     },
     async titleConversation(firstMessage) {

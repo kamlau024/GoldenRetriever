@@ -17,11 +17,11 @@ GoldenRetriever is a personal knowledge base with retrieval-augmented chat. You 
 <table>
   <tr>
     <td width="50%"><img src="docs/images/library.png" alt="Library view: saved recipe pages as cards with status, source type and AI-generated tags"></td>
-    <td width="50%"><img src="docs/images/keyword-search.png" alt="Search view: results for 'potato' showing matching passages from saved pages"></td>
+    <td width="50%"><img src="docs/images/keyword-search.png" alt="Library search: cards filtered to the matches for 'potato', with numbered citations to the matching passages"></td>
   </tr>
   <tr>
     <td align="center"><em>Library: every capture is parsed and auto-tagged</em></td>
-    <td align="center"><em>Search: hybrid keyword + semantic passage search</em></td>
+    <td align="center"><em>Library search: relevance-judged matches with numbered citations</em></td>
   </tr>
 </table>
 
@@ -42,7 +42,8 @@ I built GoldenRetriever to test a product idea. Bookmarking a page worth revisit
 - **Grounded chat:** answers stream back with inline citation chips and popovers that show the source snippet. If nothing relevant is found, the model declines to answer rather than guess.
 - **Conversation memory:** you can opt in to having it extract facts about you and recall relevant past conversations. Facts can be viewed and deleted in Settings.
 - **Chat history:** conversations are saved, titled automatically, and can be renamed.
-- **Library:** a card layout with filtering by tag, search, and delete.
+- **Library:** a card layout with infinite scroll, tag filtering and delete.
+- **Library search:** one search box on the Library filters the cards to the matches an LLM judges relevant, best match first. It combines with tag filters in any order, and each card carries numbered citations that expand to show the matching passage.
 - **API tokens** for non-browser clients, plus a responsive, mobile-friendly UI with light and dark themes.
 
 ## Tech stack
@@ -120,7 +121,7 @@ sequenceDiagram
 ## Engineering highlights
 
 - **Hybrid search with rank fusion.** Vector search is good at meaning; keyword search is good at exact names, codes and rare terms. [`HybridRetriever`](packages/retrieval/src/hybrid.ts) runs both and merges them with [Reciprocal Rank Fusion](packages/retrieval/src/rrf.ts). RRF scores each result by its rank in each list, so the two incompatible score scales (cosine distance and `ts_rank`) never have to be normalised against each other.
-- **Robust LLM reranking.** AI Gateway has no native rerank endpoint, so a small model returns passage numbers in relevance order. The [parser](packages/ai/src/rerank.ts) drops duplicate and out-of-range numbers and appends any passages the model left out, so a malformed reply still yields a complete, stable ordering.
+- **Robust LLM reranking.** AI Gateway has no native rerank endpoint, so a small model returns passage numbers in relevance order. The [parser](packages/ai/src/rerank.ts) drops duplicate and out-of-range numbers and appends any passages the model left out, so a malformed reply still yields a complete, stable ordering. Library search uses the same reranker in a relevant-only mode: it keeps just the passages the model judges relevant, so a nonsense query returns nothing, and if the reranker call fails, search falls back to full-text matches.
 - **Multi-tenant data model.** Every document, chunk and conversation belongs to a `knowledge_base`, and every route checks the caller's membership. Today each user has one personal base, but the schema already supports shared bases. Tests cover the IDOR cases (accessing another user's data).
 - **SSRF protection.** Because the server fetches URLs that users submit, [`url-safety.ts`](packages/ingest/src/url-safety.ts) resolves DNS and rejects private, loopback, link-local (including the cloud metadata IP), CGNAT and IPv4-mapped IPv6 addresses before fetching.
 - **Pluggable boundaries.** `AiClient`, `Converter`, `BlobStore` and `Retriever` are interfaces with in-memory or deterministic mock implementations. The whole test suite runs without Clerk, Blob, markitdown or any paid AI API.

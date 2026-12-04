@@ -1,5 +1,5 @@
 import { describe, it, expect } from "vitest";
-import { rankFromList } from "./rerank.js";
+import { rankFromList, rankRelevantOnly } from "./rerank.js";
 
 describe("rankFromList", () => {
   it("orders by the model's 1-based reply, most-relevant first", () => {
@@ -16,5 +16,22 @@ describe("rankFromList", () => {
   });
   it("falls back to original order when the reply has no numbers", () => {
     expect(rankFromList("none relevant", 3).map((h) => h.index)).toEqual([0, 1, 2]);
+  });
+});
+
+describe("rankRelevantOnly", () => {
+  it("keeps only listed passages, in the model's order", () => {
+    expect(rankRelevantOnly("3, 1", 4).map((h) => h.index)).toEqual([2, 0]);
+  });
+  it("drops out-of-range, zero and duplicate numbers", () => {
+    expect(rankRelevantOnly("9, 2, 2, 0", 3).map((h) => h.index)).toEqual([1]);
+  });
+  it("returns [] when the reply lists nothing valid", () => {
+    expect(rankRelevantOnly("none relevant", 3)).toEqual([]);
+    expect(rankRelevantOnly("", 3)).toEqual([]);
+  });
+  it("scores strictly decreasing", () => {
+    const r = rankRelevantOnly("2, 1", 2);
+    expect(r[0].score).toBeGreaterThan(r[1].score);
   });
 });

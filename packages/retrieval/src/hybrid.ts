@@ -2,7 +2,7 @@ import { sql } from "drizzle-orm";
 import type { drizzle } from "drizzle-orm/postgres-js";
 import type { AiClient } from "@gr/ai";
 import type { RankedChunk } from "@gr/core";
-import type { Retriever } from "./index.js";
+import type { Retriever, RetrieveOptions } from "./index.js";
 import { fuseRrf } from "./rrf.js";
 
 type Db = ReturnType<typeof drizzle>;
@@ -19,7 +19,7 @@ const TOP_K = 8;
 export class HybridRetriever implements Retriever {
   constructor(private db: Db, private ai: AiClient) {}
 
-  async retrieve(kbId: string, query: string): Promise<RankedChunk[]> {
+  async retrieve(kbId: string, query: string, opts?: RetrieveOptions): Promise<RankedChunk[]> {
     const [queryEmbedding] = await this.ai.embed([query]);
     const vecLiteral = `[${queryEmbedding.join(",")}]`;
 
@@ -53,13 +53,31 @@ export class HybridRetriever implements Retriever {
     ).slice(0, CANDIDATES);
     if (fused.length === 0) return [];
 
-    const reranked = await this.ai.rerank(query, fused.map((id) => byId.get(id)!.content));
-    return reranked.slice(0, TOP_K).map((hit) => {
-      const row = byId.get(fused[hit.index])!;
-      return {
-        chunkId: row.chunk_id, documentId: row.document_id, content: row.content, score: hit.score,
-        document: { title: row.title, sourceUrl: row.source_url, addedBy: row.added_by, capturedAt: row.captured_at },
-      };
+    const toChunk = (row: Row, score: number): RankedChunk => ({
+      chunkId: row.chunk_id, documentId: row.document_id, content: row.content, score,
+      document: { title: row.title, sourceUrl: row.source_url, addedBy: row.added_by, capturedAt: row.captured_at },
     });
+    const docs = fused.map((id) => byId.get(id)!.content);
+
+    if (opts?.mode === "relevant") {
+      try {
+        const hits = await this.ai.rerank(query, docs, { onlyRelevant: true, limit: CANDIDATES });
+        return hits.map((hit) => toChunk(byId.get(fused[hit.index])!, hit.score));
+      } catch (err) {
+        // Log only static details: SDK errors can carry request bodies (the user's query and passages).
+        const e = err as { name?: unknown; statusCode?: unknown; message?: unknown } | null;
+        console.warn("[retrieval] reranker failed; falling back to full-text hits", {
+          name: typeof e?.name === "string" ? e.name : undefined,
+          status: typeof e?.statusCode === "number" ? e.statusCode : undefined,
+          message: typeof e?.message === "string" ? e.message : undefined,
+        });
+        // Reranker unavailable: fall back to full-text matches, in fused order.
+        const sparseIds = new Set(sparseRows.map((r) => r.chunk_id));
+        return fused.filter((id) => sparseIds.has(id)).map((id) => toChunk(byId.get(id)!, 0));
+      }
+    }
+
+    const reranked = await this.ai.rerank(query, docs);
+    return reranked.slice(0, TOP_K).map((hit) => toChunk(byId.get(fused[hit.index])!, hit.score));
   }
 }

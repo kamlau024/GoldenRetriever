@@ -6,8 +6,8 @@ import { NavLink } from "./nav-link.js";
 
 describe("NavLink", () => {
   it("marks the matching route active", () => {
-    render(<><NavLink href="/chat" label="Chat" /><NavLink href="/search" label="Search" /></>);
+    render(<><NavLink href="/chat" label="Chat" /><NavLink href="/settings" label="Settings" /></>);
     expect(screen.getByText("Chat").getAttribute("data-active")).toBe("true");
-    expect(screen.getByText("Search").getAttribute("data-active")).toBe("false");
+    expect(screen.getByText("Settings").getAttribute("data-active")).toBe("false");
   });
 });
