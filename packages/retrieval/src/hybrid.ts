@@ -64,7 +64,13 @@ export class HybridRetriever implements Retriever {
         const hits = await this.ai.rerank(query, docs, { onlyRelevant: true, limit: CANDIDATES });
         return hits.map((hit) => toChunk(byId.get(fused[hit.index])!, hit.score));
       } catch (err) {
-        console.warn("[retrieval] reranker failed; falling back to full-text hits", err);
+        // Log only static details: SDK errors can carry request bodies (the user's query and passages).
+        const e = err as { name?: unknown; statusCode?: unknown; message?: unknown } | null;
+        console.warn("[retrieval] reranker failed; falling back to full-text hits", {
+          name: typeof e?.name === "string" ? e.name : undefined,
+          status: typeof e?.statusCode === "number" ? e.statusCode : undefined,
+          message: typeof e?.message === "string" ? e.message : undefined,
+        });
         // Reranker unavailable: fall back to full-text matches, in fused order.
         const sparseIds = new Set(sparseRows.map((r) => r.chunk_id));
         return fused.filter((id) => sparseIds.has(id)).map((id) => toChunk(byId.get(id)!, 0));

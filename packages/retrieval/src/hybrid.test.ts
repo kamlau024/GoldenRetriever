@@ -65,13 +65,26 @@ describe("HybridRetriever", () => {
       const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
       const client = stub(async () => { throw new Error("boom"); });
       const hits = await new HybridRetriever(db, client).retrieve(kbId, "Tawaraya ryokan", { mode: "relevant" });
-      expect(warn).toHaveBeenCalledWith("[retrieval] reranker failed; falling back to full-text hits", expect.any(Error));
+      expect(warn).toHaveBeenCalledWith("[retrieval] reranker failed; falling back to full-text hits", { name: "Error", status: undefined, message: "boom" });
       warn.mockRestore();
       expect(hits.length).toBeGreaterThan(0);
       for (const h of hits) {
         expect(h.content).toContain("Tawaraya");
         expect(h.content).not.toContain("Shinkansen");
       }
+    });
+
+    it("does not log request bodies carried by the thrown error", async () => {
+      const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+      const client = stub(async () => {
+        throw Object.assign(new Error("API call failed"), { statusCode: 500, requestBodyValues: { query: "secret query", docs: ["private passage"] } });
+      });
+      await new HybridRetriever(db, client).retrieve(kbId, "Tawaraya ryokan", { mode: "relevant" });
+      const logged = JSON.stringify(warn.mock.calls);
+      warn.mockRestore();
+      expect(logged).not.toContain("requestBodyValues");
+      expect(logged).not.toContain("secret query");
+      expect(logged).toContain("500");
     });
 
     it("fallback returns [] for a query with no full-text match", async () => {
