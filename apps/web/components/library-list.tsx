@@ -1,5 +1,5 @@
 "use client";
-import { useEffect, useState } from "react";
+import { useState } from "react";
 import { useRouter } from "next/navigation";
 import { toast } from "sonner";
 import { FileText, X } from "lucide-react";
@@ -67,8 +67,10 @@ function DeleteDoc({ label, disabled, onConfirm }: { label: string; disabled: bo
 /** Per-card open passage state; resets when a new search supplies a new passages map. */
 function useOpenPassages(passages: Map<string, SearchPassage[]> | undefined) {
   const [open, setOpen] = useState<Map<string, Set<number>>>(new Map());
-  // A new search (new passages map) closes every card's passages.
-  useEffect(() => { setOpen(new Map()); }, [passages]);
+  const [prev, setPrev] = useState(passages);
+  // Adjust state during render: a new passages map closes everything before the first commit.
+  let current = open;
+  if (prev !== passages) { setPrev(passages); setOpen(new Map()); current = new Map(); }
   const toggle = (docId: string, n: number) => setOpen((m) => {
     const next = new Map(m);
     const set = new Set(next.get(docId));
@@ -76,7 +78,7 @@ function useOpenPassages(passages: Map<string, SearchPassage[]> | undefined) {
     next.set(docId, set);
     return next;
   });
-  return { isOpen: (docId: string, n: number) => open.get(docId)?.has(n) ?? false, toggle };
+  return { isOpen: (docId: string, n: number) => current.get(docId)?.has(n) ?? false, toggle };
 }
 
 export function DocCards({ docs, busy, onDelete, onTagClick, isTagSelected, passages }: {

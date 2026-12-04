@@ -66,6 +66,27 @@ describe("DocCards passages", () => {
     expect(before(two, badge)).toBe(true);
   });
 
+  it("keeps open cards open when re-rendered with the same Map instance", async () => {
+    const m = passages();
+    const { rerender } = render(<DocCards docs={docs} busy={null} onDelete={noop} passages={m} />);
+    fireEvent.click(screen.getByRole("button", { name: "Show citation 1" }));
+    await screen.findByText("first passage");
+    rerender(<DocCards docs={docs} busy={null} onDelete={noop} passages={m} />);
+    expect(screen.getByRole("button", { name: "Show citation 1" }).getAttribute("aria-expanded")).toBe("true");
+    expect(screen.getByText("first passage")).toBeTruthy();
+  });
+
+  it("first render with a new passages map has nothing open", async () => {
+    const { rerender } = render(<DocCards docs={docs} busy={null} onDelete={noop} passages={passages()} />);
+    fireEvent.click(screen.getByRole("button", { name: "Show citation 1" }));
+    await screen.findByText("first passage");
+    rerender(<DocCards docs={docs} busy={null} onDelete={noop} passages={new Map([["d1", [{ chunkId: "n1", content: "new passage" }]]])} />);
+    // synchronous: no effect flush needed
+    expect(screen.getByRole("button", { name: "Show citation 1" }).getAttribute("aria-expanded")).toBe("false");
+    expect(screen.queryByText("new passage")).toBeNull();
+    expect(screen.queryByText("Citation 1")).toBeNull();
+  });
+
   it("closes all open passages when a new passages map arrives", async () => {
     const { rerender } = render(<DocCards docs={docs} busy={null} onDelete={noop} passages={passages()} />);
     fireEvent.click(screen.getByRole("button", { name: "Show citation 1" }));
