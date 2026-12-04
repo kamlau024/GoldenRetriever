@@ -1,12 +1,20 @@
 import { embedMany, generateText } from "ai";
 import { env } from "@gr/config";
 import { resolveModels } from "./models.js";
-import { rankFromList, type RerankHit } from "./rerank.js";
+import { rankFromList, rankRelevantOnly, type RerankHit } from "./rerank.js";
 import { cleanTitle } from "./title.js";
 import { parseMemories } from "./memory.js";
 import { cleanSummary } from "./summary.js";
 
 export type { RerankHit };
+export { rankRelevantOnly };
+
+export interface RerankOptions {
+  /** Keep only passages the model lists (no omitted-appended fallback); failures propagate. */
+  onlyRelevant?: boolean;
+  /** Max candidates sent to the model in relevant-only mode (default 40). */
+  limit?: number;
+}
 
 export interface AiClient {
   embed(texts: string[]): Promise<number[][]>;
@@ -14,7 +22,7 @@ export interface AiClient {
   tag(content: string): Promise<string[]>;
   /** Grounded answer over numbered context blocks. */
   answer(question: string, contexts: string[]): Promise<{ text: string; tokens: number }>;
-  rerank(query: string, docs: string[]): Promise<RerankHit[]>;
+  rerank(query: string, docs: string[], opts?: RerankOptions): Promise<RerankHit[]>;
   /** A short (≤6-word) title for a conversation, from its opening question. */
   titleConversation(firstMessage: string): Promise<string>;
   /** 0-3 durable facts/preferences about the user, distilled from one exchange. */
@@ -50,7 +58,23 @@ export function createAiClient(): AiClient {
       });
       return { text, tokens: usage?.totalTokens ?? 0 };
     },
-    async rerank(query, docs) {
+    async rerank(query, docs, opts) {
+      if (opts?.onlyRelevant) {
+        if (docs.length === 0) return [];
+        const cand = docs.slice(0, opts.limit ?? 40);
+        const passages = cand
+          .map((d, i) => `[${i + 1}] ${d.replace(/\s+/g, " ").slice(0, 400)}`)
+          .join("\n");
+        // No try/catch: relevant-only callers must see failures rather than a silent fallback.
+        const { text } = await generateText({
+          model: models.rerank,
+          prompt:
+            `Rank the passages by how well each helps answer the question, most relevant first.\n` +
+            `Reply with ONLY the passage numbers separated by commas (e.g. "3, 1, 5"); omit ` +
+            `passages that are not relevant.\n\nQuestion: ${query}\n\nPassages:\n${passages}`,
+        });
+        return rankRelevantOnly(text, cand.length);
+      }
       // LLM cross-encoder-style reranker: a fast model orders the fused candidates by relevance.
       // Improves precision over RRF alone; falls back to the input order if the call fails.
       if (docs.length <= 1) return docs.map((_, index) => ({ index, score: 1 }));
