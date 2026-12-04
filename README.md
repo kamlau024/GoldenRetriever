@@ -17,11 +17,11 @@ GoldenRetriever is a personal knowledge base with retrieval-augmented chat. You 
 <table>
   <tr>
     <td width="50%"><img src="docs/images/library.png" alt="Library view: saved recipe pages as cards with status, source type and AI-generated tags"></td>
-    <td width="50%"><img src="docs/images/keyword-search.png" alt="Search view: results for 'potato' showing matching passages from saved pages"></td>
+    <td width="50%"><img src="docs/images/keyword-search.png" alt="Library search: cards filtered to the matches for 'potato', with numbered citations to the matching passages"></td>
   </tr>
   <tr>
     <td align="center"><em>Library: every capture is parsed and auto-tagged</em></td>
-    <td align="center"><em>Search: hybrid keyword + semantic passage search</em></td>
+    <td align="center"><em>Library search: relevance-judged matches with numbered citations</em></td>
   </tr>
 </table>
 
@@ -42,7 +42,8 @@ I built GoldenRetriever to test a product idea. Bookmarking a page worth revisit
 - **Grounded chat:** answers stream back with inline citation chips and popovers that show the source snippet. If nothing relevant is found, the model declines to answer rather than guess.
 - **Conversation memory:** you can opt in to having it extract facts about you and recall relevant past conversations. Facts can be viewed and deleted in Settings.
 - **Chat history:** conversations are saved, titled automatically, and can be renamed.
-- **Library:** a card layout with filtering by tag, search, and delete.
+- **Library:** a card layout with infinite scroll, tag filtering and delete.
+- **Library search:** one search box on the Library filters the cards to the matches an LLM judges relevant, best match first. It combines with tag filters in any order, and each card carries numbered citations that expand to show the matching passage.
 - **API tokens** for non-browser clients, plus a responsive, mobile-friendly UI with light and dark themes.
 
 ## Tech stack

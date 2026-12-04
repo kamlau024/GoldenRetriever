@@ -15,7 +15,6 @@ export default function AppLayout({ children }: { children: ReactNode }) {
           <nav className="hidden items-center gap-5 sm:flex">
             <NavLink href="/" label="Library" />
             <NavLink href="/chat" label="Ask" />
-            <NavLink href="/search" label="Search" />
             <NavLink href="/settings" label="Settings" />
           </nav>
           <div className="flex items-center gap-1">
