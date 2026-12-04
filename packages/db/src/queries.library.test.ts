@@ -113,8 +113,10 @@ describe("listLibraryPage", () => {
 
   it("format-valid cursor with an impossible timestamp throws InvalidCursorError", async () => {
     const kbId = await newKb();
-    const bad = Buffer.from("2026-99-99T25:61:00.000000Z|doc_x").toString("base64url");
-    await expect(listLibraryPage(db, kbId, { cursor: bad })).rejects.toBeInstanceOf(InvalidCursorError);
+    for (const ts of ["2026-99-99T25:61:00.000000Z", "2026-02-31T10:00:00.000000Z", "2026-12-04T24:00:00.000000Z"]) {
+      const bad = Buffer.from(`${ts}|doc_x`).toString("base64url");
+      await expect(listLibraryPage(db, kbId, { cursor: bad })).rejects.toBeInstanceOf(InvalidCursorError);
+    }
   });
 });
 

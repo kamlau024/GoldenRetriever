@@ -134,13 +134,23 @@ export class InvalidCursorError extends Error {
   constructor() { super("Invalid cursor"); this.name = "InvalidCursorError"; }
 }
 
-const CURSOR_TS = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{6}Z$/;
+const CURSOR_TS = /^(\d{4})-(\d{2})-(\d{2})T(\d{2}):(\d{2}):(\d{2})\.\d{6}Z$/;
+
+/** True when the components form a real calendar instant (rejects Feb 31, hour 24, ...). */
+function isRealTimestamp(ts: string): boolean {
+  const m = CURSOR_TS.exec(ts);
+  if (!m) return false;
+  const [y, mo, d, h, mi, s] = m.slice(1, 7).map(Number);
+  const dt = new Date(Date.UTC(y, mo - 1, d, h, mi, s));
+  return dt.getUTCFullYear() === y && dt.getUTCMonth() === mo - 1 && dt.getUTCDate() === d
+    && dt.getUTCHours() === h && dt.getUTCMinutes() === mi && dt.getUTCSeconds() === s;
+}
 
 function decodeCursor(cursor: string): { ts: string; id: string } {
   const raw = Buffer.from(cursor, "base64url").toString("utf8");
   const sep = raw.indexOf("|");
   const ts = raw.slice(0, sep), docId = raw.slice(sep + 1);
-  if (sep < 0 || !CURSOR_TS.test(ts) || Number.isNaN(Date.parse(ts)) || !docId) throw new InvalidCursorError();
+  if (sep < 0 || !isRealTimestamp(ts) || !docId) throw new InvalidCursorError();
   return { ts, id: docId };
 }
 

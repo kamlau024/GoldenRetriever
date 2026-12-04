@@ -79,6 +79,8 @@ describe("GET /api/documents", () => {
   it("400 for a format-valid but impossible cursor timestamp", async () => {
     const bad = Buffer.from("2026-99-99T25:61:00.000000Z|doc_x").toString("base64url");
     expect((await get(`?cursor=${bad}`)).status).toBe(400);
+    const feb31 = Buffer.from("2026-02-31T10:00:00.000000Z|doc_x").toString("base64url");
+    expect((await get(`?cursor=${feb31}`)).status).toBe(400);
   });
   it("400 for limit=abc", async () => {
     const res = await get("?limit=abc");
