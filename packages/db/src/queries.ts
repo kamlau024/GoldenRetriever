@@ -140,7 +140,7 @@ function decodeCursor(cursor: string): { ts: string; id: string } {
   const raw = Buffer.from(cursor, "base64url").toString("utf8");
   const sep = raw.indexOf("|");
   const ts = raw.slice(0, sep), docId = raw.slice(sep + 1);
-  if (sep < 0 || !CURSOR_TS.test(ts) || !docId) throw new InvalidCursorError();
+  if (sep < 0 || !CURSOR_TS.test(ts) || Number.isNaN(Date.parse(ts)) || !docId) throw new InvalidCursorError();
   return { ts, id: docId };
 }
 
