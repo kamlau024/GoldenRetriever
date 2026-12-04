@@ -1,4 +1,4 @@
-import { describe, it, expect, vi } from "vitest";
+import { describe, it, expect, vi, afterEach } from "vitest";
 import { render, screen, fireEvent, within, waitFor } from "@testing-library/react";
 
 vi.mock("next/navigation", () => ({ useRouter: () => ({ refresh: vi.fn() }) }));
@@ -94,6 +94,46 @@ describe("DocCards passages", () => {
     rerender(<DocCards docs={docs} busy={null} onDelete={noop} passages={passages()} />);
     expect(screen.getByRole("button", { name: "Show citation 1" }).getAttribute("aria-expanded")).toBe("false");
     await waitFor(() => expect(screen.queryByText("first passage")).toBeNull());
+  });
+});
+
+describe("DocCards removal", () => {
+  const noop = () => {};
+  const wrapperOf = (title: string) => screen.getByText(title).closest("[data-removing]") as HTMLElement;
+  afterEach(() => vi.unstubAllGlobals());
+  // jsdom has no TransitionEvent, so fireEvent.transitionEnd drops propertyName; build the event by hand.
+  const transitionEnd = (el: Element, propertyName: string) =>
+    fireEvent(el, Object.assign(new Event("transitionend", { bubbles: true }), { propertyName }));
+
+  it("marks a removing card and calls onRemoved after its transition ends", () => {
+    const onRemoved = vi.fn();
+    render(<DocCards docs={docs} busy={null} onDelete={noop} removing={new Set(["d1"])} onRemoved={onRemoved} />);
+    const wrapper = wrapperOf("Kyoto guide");
+    expect(wrapper.getAttribute("aria-hidden")).toBe("true");
+    expect(document.querySelectorAll("[data-removing]").length).toBe(1);
+    expect(onRemoved).not.toHaveBeenCalled();
+    transitionEnd(wrapper, "grid-template-rows");
+    expect(onRemoved).toHaveBeenCalledTimes(1);
+    expect(onRemoved).toHaveBeenCalledWith("d1");
+  });
+
+  it("ignores transitionend from children or other properties", () => {
+    const onRemoved = vi.fn();
+    render(<DocCards docs={docs} busy={null} onDelete={noop} removing={new Set(["d1"])} onRemoved={onRemoved} />);
+    const wrapper = wrapperOf("Kyoto guide");
+    transitionEnd(wrapper, "opacity");
+    transitionEnd(screen.getByText("Kyoto guide"), "grid-template-rows");
+    expect(onRemoved).not.toHaveBeenCalled();
+  });
+
+  it("calls onRemoved immediately under reduced motion, once", () => {
+    vi.stubGlobal("matchMedia", (q: string) => ({ matches: q === "(prefers-reduced-motion: reduce)" }));
+    const onRemoved = vi.fn();
+    const { rerender } = render(<DocCards docs={docs} busy={null} onDelete={noop} removing={new Set(["d1"])} onRemoved={onRemoved} />);
+    expect(onRemoved).toHaveBeenCalledTimes(1);
+    expect(onRemoved).toHaveBeenCalledWith("d1");
+    rerender(<DocCards docs={docs} busy={null} onDelete={noop} removing={new Set(["d1"])} onRemoved={onRemoved} />);
+    expect(onRemoved).toHaveBeenCalledTimes(1);
   });
 });
 

@@ -1,5 +1,5 @@
 "use client";
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { useRouter } from "next/navigation";
 import { toast } from "sonner";
 import { FileText, X } from "lucide-react";
@@ -81,17 +81,51 @@ function useOpenPassages(passages: Map<string, SearchPassage[]> | undefined) {
   return { isOpen: (docId: string, n: number) => current.get(docId)?.has(n) ?? false, toggle };
 }
 
-export function DocCards({ docs, busy, onDelete, onTagClick, isTagSelected, passages }: {
+function prefersReducedMotion() {
+  return typeof window !== "undefined" && typeof window.matchMedia === "function"
+    && window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+}
+
+/** Card wrapper: when `removing`, fades out, then collapses its height and gap; fires onRemoved once when done. */
+function CardWrap({ id, removing, onRemoved, children }: {
+  id: string; removing: boolean; onRemoved?: (id: string) => void; children: React.ReactNode;
+}) {
+  const fired = useRef(false);
+  const cb = useRef(onRemoved);
+  cb.current = onRemoved;
+  const fire = () => { if (!fired.current) { fired.current = true; cb.current?.(id); } };
+  useEffect(() => {
+    if (!removing) { fired.current = false; return; }
+    if (prefersReducedMotion()) fire();
+  }, [removing]); // eslint-disable-line react-hooks/exhaustive-deps
+  return (
+    <div
+      data-removing={removing ? "" : undefined}
+      aria-hidden={removing || undefined}
+      onTransitionEnd={(e) => { if (removing && e.target === e.currentTarget && e.propertyName === "grid-template-rows") fire(); }}
+      className={cn(
+        "grid grid-rows-[1fr] transition-[grid-template-rows,opacity] duration-100 motion-reduce:transition-none",
+        removing && "pointer-events-none grid-rows-[0fr] opacity-0 [transition-duration:150ms,100ms] [transition-delay:0s,150ms]",
+      )}
+    >
+      {/* pb-2 is the inter-card gap, so it collapses with the card; -mx/px keeps the card ring from being clipped */}
+      <div className="-mx-1 min-h-0 overflow-hidden px-1 pb-2">{children}</div>
+    </div>
+  );
+}
+
+export function DocCards({ docs, busy, onDelete, onTagClick, isTagSelected, passages, removing, onRemoved }: {
   docs: LibraryDoc[]; busy: string | null; onDelete: (id: string) => void; onTagClick?: (tag: string) => void; isTagSelected?: (tag: string) => boolean;
-  passages?: Map<string, SearchPassage[]>;
+  passages?: Map<string, SearchPassage[]>; removing?: Set<string>; onRemoved?: (id: string) => void;
 }) {
   const { isOpen, toggle } = useOpenPassages(passages);
   return (
-    <div className="space-y-2">
+    <div className="-mb-2">
       {docs.map((d) => {
         const ps = passages?.get(d.id) ?? [];
         return (
-          <Card key={d.id} className="p-3">
+          <CardWrap key={d.id} id={d.id} removing={removing?.has(d.id) ?? false} onRemoved={onRemoved}>
+          <Card className="p-3">
             <div className="flex items-start justify-between gap-2">
               <span className="flex min-w-0 items-center gap-2 font-medium"><KindIcon kind={d.kind} /><TitleLink doc={d} /></span>
               <div className="flex shrink-0 items-center gap-1">
@@ -113,6 +147,7 @@ export function DocCards({ docs, busy, onDelete, onTagClick, isTagSelected, pass
             </div>
             {d.tags.length ? <div className="mt-2"><Tags tags={d.tags} onClick={onTagClick} isSelected={isTagSelected} /></div> : null}
           </Card>
+          </CardWrap>
         );
       })}
     </div>
