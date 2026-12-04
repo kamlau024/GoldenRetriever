@@ -98,14 +98,15 @@ export async function untaggedDocsContent(db: Db, kbId: string): Promise<{ id: s
   return [...rows] as { id: string; content: string }[];
 }
 
-export async function listDocuments(db: Db, kbId: string, limit = 100) {
-  const docs = await db.select({
-    id: documents.id, title: documents.title, sourceUrl: documents.sourceUrl,
-    kind: documents.kind, captureMode: documents.captureMode,
-    status: documents.status, capturedAt: documents.capturedAt,
-  }).from(documents).where(eq(documents.kbId, kbId)).orderBy(desc(documents.createdAt)).limit(limit);
-  if (docs.length === 0) return docs.map((d) => ({ ...d, tags: [] as string[] }));
+const libraryDocColumns = {
+  id: documents.id, title: documents.title, sourceUrl: documents.sourceUrl,
+  kind: documents.kind, captureMode: documents.captureMode,
+  status: documents.status, capturedAt: documents.capturedAt,
+};
 
+/** Attach each document's tag slugs (empty array when untagged). */
+async function attachTags<T extends { id: string }>(db: Db, docs: T[]): Promise<(T & { tags: string[] })[]> {
+  if (docs.length === 0) return [];
   const tagRows = await db.select({ documentId: documentTags.documentId, slug: tags.slug })
     .from(documentTags).innerJoin(tags, eq(documentTags.tagId, tags.id))
     .where(inArray(documentTags.documentId, docs.map((d) => d.id)));
@@ -116,6 +117,74 @@ export async function listDocuments(db: Db, kbId: string, limit = 100) {
     byDoc.set(r.documentId, arr);
   }
   return docs.map((d) => ({ ...d, tags: byDoc.get(d.id) ?? [] }));
+}
+
+export async function listDocuments(db: Db, kbId: string, limit = 100) {
+  const docs = await db.select(libraryDocColumns)
+    .from(documents).where(eq(documents.kbId, kbId)).orderBy(desc(documents.createdAt)).limit(limit);
+  return attachTags(db, docs);
+}
+
+export interface LibraryDocRow {
+  id: string; title: string | null; sourceUrl: string | null; kind: string;
+  captureMode: string; status: string; capturedAt: Date; tags: string[];
+}
+
+export class InvalidCursorError extends Error {
+  constructor() { super("Invalid cursor"); this.name = "InvalidCursorError"; }
+}
+
+const CURSOR_TS = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{6}Z$/;
+
+function decodeCursor(cursor: string): { ts: string; id: string } {
+  const raw = Buffer.from(cursor, "base64url").toString("utf8");
+  const sep = raw.indexOf("|");
+  const ts = raw.slice(0, sep), docId = raw.slice(sep + 1);
+  if (sep < 0 || !CURSOR_TS.test(ts) || !docId) throw new InvalidCursorError();
+  return { ts, id: docId };
+}
+
+/** Keyset page of a KB's documents, newest first (created_at desc, id desc). The cursor carries
+ *  created_at as Postgres text (microsecond precision) — a JS Date would truncate to ms and skip or
+ *  repeat rows that share a millisecond. `tags` is an AND filter. */
+export async function listLibraryPage(
+  db: Db, kbId: string,
+  opts: { tags?: string[]; cursor?: string | null; limit?: number } = {},
+): Promise<{ documents: LibraryDocRow[]; nextCursor: string | null }> {
+  const limit = Math.min(100, Math.max(1, Math.trunc(opts.limit ?? 30) || 30));
+  const conds = [eq(documents.kbId, kbId)];
+  if (opts.cursor) {
+    const c = decodeCursor(opts.cursor);
+    conds.push(sql`(${documents.createdAt}, ${documents.id}) < (${c.ts}::timestamptz, ${c.id})`);
+  }
+  const wanted = [...new Set(opts.tags ?? [])];
+  if (wanted.length > 0) {
+    conds.push(sql`${documents.id} IN (
+      SELECT dt.document_id FROM document_tags dt JOIN tags t ON t.id = dt.tag_id
+      WHERE t.kb_id = ${kbId} AND t.slug IN (${sql.join(wanted.map((t) => sql`${t}`), sql`, `)})
+      GROUP BY dt.document_id HAVING count(DISTINCT t.slug) = ${wanted.length})`);
+  }
+  const rows = await db.select({
+    ...libraryDocColumns,
+    cursorTs: sql<string>`to_char(${documents.createdAt} at time zone 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.US"Z"')`,
+  }).from(documents).where(and(...conds))
+    .orderBy(desc(documents.createdAt), desc(documents.id)).limit(limit + 1);
+
+  const hasMore = rows.length > limit;
+  const page = rows.slice(0, limit);
+  const last = page[page.length - 1];
+  const nextCursor = hasMore && last
+    ? Buffer.from(`${last.cursorTs}|${last.id}`).toString("base64url") : null;
+  const docs = await attachTags(db, page.map(({ cursorTs: _ts, ...d }) => d));
+  return { documents: docs, nextCursor };
+}
+
+/** Card fields + tags for the given ids, restricted to `kbId`. Order unspecified. */
+export async function getLibraryDocsByIds(db: Db, kbId: string, ids: string[]): Promise<LibraryDocRow[]> {
+  if (ids.length === 0) return [];
+  const docs = await db.select(libraryDocColumns).from(documents)
+    .where(and(eq(documents.kbId, kbId), inArray(documents.id, ids)));
+  return attachTags(db, docs);
 }
 
 export interface ConversationSummary {
