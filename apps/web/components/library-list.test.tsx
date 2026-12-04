@@ -1,9 +1,12 @@
-import { describe, it, expect, vi, afterEach } from "vitest";
+import { describe, it, expect, vi, afterEach, beforeEach } from "vitest";
 import { render, screen, fireEvent, within, waitFor, act } from "@testing-library/react";
 
-vi.mock("next/navigation", () => ({ useRouter: () => ({ refresh: vi.fn() }) }));
+const { refresh } = vi.hoisted(() => ({ refresh: vi.fn() }));
+vi.mock("next/navigation", () => ({ useRouter: () => ({ refresh }) }));
 vi.mock("sonner", () => ({ toast: { success: vi.fn(), error: vi.fn() } }));
+import { toast } from "sonner";
 import { LibraryList, DocCards } from "./library-list.js";
+import type { LibraryDoc } from "@/lib/library-types";
 
 const docs = [
   { id: "d1", title: "Kyoto guide", sourceUrl: "https://x.dev", kind: "web", captureMode: "url_fetch", status: "ready", capturedAt: new Date("2026-06-28T13:42:00Z"), tags: ["travel", "kyoto"] },
@@ -169,55 +172,208 @@ describe("DocCards removal", () => {
   });
 });
 
-describe("LibraryList", () => {
-  it("shows an empty state when there are no docs", () => {
-    render(<LibraryList docs={[]} />);
-    expect(screen.getByText(/nothing saved yet/i)).toBeTruthy();
-  });
+// ---- LibraryList (browse mode) ----
 
-  it("renders cards (no desktop table)", () => {
-    render(<LibraryList docs={docs} />);
-    expect(screen.getByText("Kyoto guide")).toBeTruthy();
-    expect(screen.queryByRole("table")).toBeNull();
-  });
+/** jsdom has no IntersectionObserver: record each instance so tests can trigger intersection. */
+class FakeIO {
+  static instances: FakeIO[] = [];
+  disconnected = false;
+  constructor(public cb: IntersectionObserverCallback) { FakeIO.instances.push(this); }
+  observe() {}
+  unobserve() {}
+  disconnect() { this.disconnected = true; }
+}
+const intersect = () => act(() => {
+  const io = FakeIO.instances.filter((i) => !i.disconnected).at(-1);
+  if (!io) throw new Error("no live IntersectionObserver");
+  io.cb([{ isIntersecting: true } as IntersectionObserverEntry], io as unknown as IntersectionObserver);
 });
 
-describe("LibraryList tag filtering", () => {
-  const tagged = [
-    { id: "d1", title: "Kyoto guide", sourceUrl: null, kind: "web", captureMode: "url_fetch", status: "ready", capturedAt: new Date(), tags: ["travel", "kyoto"] },
-    { id: "d4", title: "Osaka food", sourceUrl: null, kind: "web", captureMode: "url_fetch", status: "ready", capturedAt: new Date(), tags: ["travel"] },
-    { id: "d2", title: "Untagged note", sourceUrl: null, kind: "text", captureMode: "selection", status: "ready", capturedAt: new Date(), tags: [] },
-  ];
+type Reply = { ok: boolean; body?: unknown };
+type Route = Reply | Promise<Reply>;
+/** fetch mock keyed by "METHOD url"; unknown requests fail the test loudly. */
+function mockFetch(routes: Record<string, Route | (() => Route)>) {
+  const fn = vi.fn(async (url: string, init?: RequestInit) => {
+    const key = `${init?.method ?? "GET"} ${url}`;
+    const r = routes[key];
+    if (!r) throw new Error(`unexpected fetch: ${key}`);
+    const reply = await (typeof r === "function" ? r() : r);
+    return { ok: reply.ok, status: reply.ok ? 200 : 500, json: async () => reply.body };
+  });
+  vi.stubGlobal("fetch", fn);
+  return fn;
+}
+function deferred() {
+  let resolve!: (r: Reply) => void;
+  const promise = new Promise<Reply>((res) => { resolve = res; });
+  return { promise, resolve };
+}
+const fetchedUrls = (fn: ReturnType<typeof mockFetch>) => fn.mock.calls.map((c) => c[0]);
+/** API JSON carries dates as ISO strings. */
+const json = (ds: LibraryDoc[]) => ds.map((d) => ({ ...d, capturedAt: d.capturedAt.toISOString() }));
+const page = <T,>(ds: T[], nextCursor: string | null = null) => ({ documents: ds, nextCursor });
+const sentinel = () => document.querySelector("[data-library-sentinel]");
 
-  it("filters by a clicked tag, hides untagged docs, and shows Clear + a pill", () => {
-    render(<LibraryList docs={tagged} />);
-    expect(screen.getByText("Untagged note")).toBeTruthy();
-    // before clicking, the kyoto tag button is not pressed
+const tagged: LibraryDoc[] = [
+  { id: "d1", title: "Kyoto guide", sourceUrl: null, kind: "web", captureMode: "url_fetch", status: "ready", capturedAt: new Date("2026-06-28T00:00:00Z"), tags: ["travel", "kyoto"] },
+  { id: "d4", title: "Osaka food", sourceUrl: null, kind: "web", captureMode: "url_fetch", status: "ready", capturedAt: new Date("2026-06-27T00:00:00Z"), tags: ["travel"] },
+  { id: "d2", title: "Untagged note", sourceUrl: null, kind: "text", captureMode: "selection", status: "ready", capturedAt: new Date("2026-06-26T00:00:00Z"), tags: [] },
+];
+const more: LibraryDoc[] = [
+  { id: "d9", title: "Page two doc", sourceUrl: null, kind: "web", captureMode: "url_fetch", status: "ready", capturedAt: new Date("2026-06-01T00:00:00Z"), tags: [] },
+];
+
+describe("LibraryList", () => {
+  beforeEach(() => { FakeIO.instances = []; vi.stubGlobal("IntersectionObserver", FakeIO); vi.clearAllMocks(); });
+  afterEach(() => vi.unstubAllGlobals());
+
+  it("renders the initial page; shows the empty-library state only when the library is empty and no tags are selected", async () => {
+    const f = mockFetch({ "GET /api/documents?tags=kyoto": { ok: true, body: page([]) } });
+    const { unmount } = render(<LibraryList kbId="kb1" initialPage={page(tagged)} />);
+    expect(screen.getByText("Kyoto guide")).toBeTruthy();
+    expect(screen.queryByRole("table")).toBeNull();
+    expect(screen.queryByText(/nothing saved yet/i)).toBeNull();
+    // a tag filter that matches nothing is not the empty library
+    fireEvent.click(screen.getByRole("button", { name: "kyoto" }));
+    expect(await screen.findByText("No documents match the selected tags.")).toBeTruthy();
+    expect(screen.queryByText(/nothing saved yet/i)).toBeNull();
+    expect(fetchedUrls(f)).toEqual(["/api/documents?tags=kyoto"]);
+    unmount();
+
+    render(<LibraryList kbId="kb1" initialPage={page([])} />);
+    expect(screen.getByText(/nothing saved yet/i)).toBeTruthy();
+    expect(sentinel()).toBeNull();
+  });
+
+  it("loads the next page when the sentinel intersects", async () => {
+    const f = mockFetch({ "GET /api/documents?cursor=c1": { ok: true, body: page(json(more), null) } });
+    render(<LibraryList kbId="kb1" initialPage={page(tagged, "c1")} />);
+    expect(sentinel()).not.toBeNull();
+    expect(f).not.toHaveBeenCalled();
+    intersect();
+    expect(await screen.findByText("Page two doc")).toBeTruthy();
+    expect(screen.getByText("Kyoto guide")).toBeTruthy(); // appended, not replaced
+    expect(fetchedUrls(f)).toEqual(["/api/documents?cursor=c1"]);
+    expect(sentinel()).toBeNull();
+    expect(document.body.textContent).not.toMatch(/NaN|Invalid/); // capturedAt was revived to a Date
+  });
+
+  it("does not fire overlapping page loads", async () => {
+    const d = deferred();
+    const f = mockFetch({ "GET /api/documents?cursor=c1": () => d.promise });
+    render(<LibraryList kbId="kb1" initialPage={page(tagged, "c1")} />);
+    intersect();
+    intersect();
+    expect(f).toHaveBeenCalledTimes(1);
+    await act(async () => { d.resolve({ ok: true, body: page(json(more)) }); });
+    expect(await screen.findByText("Page two doc")).toBeTruthy();
+    expect(f).toHaveBeenCalledTimes(1);
+  });
+
+  it("selecting a tag reloads page 1 from the server with ?tags=; removing the tag reloads without tags", async () => {
+    const f = mockFetch({
+      "GET /api/documents?tags=kyoto": { ok: true, body: page(json([tagged[0]])) },
+      "GET /api/documents": { ok: true, body: page(json(tagged)) },
+    });
+    render(<LibraryList kbId="kb1" initialPage={page(tagged)} />);
     expect(screen.getByRole("button", { name: "kyoto" }).getAttribute("aria-pressed")).toBe("false");
     fireEvent.click(screen.getByRole("button", { name: "kyoto" }));
-    expect(screen.getByText("Kyoto guide")).toBeTruthy();
-    expect(screen.queryByText("Osaka food")).toBeNull();     // lacks 'kyoto'
-    expect(screen.queryByText("Untagged note")).toBeNull();  // untagged hidden
+    expect(await screen.findByText("Kyoto guide")).toBeTruthy();
+    expect(screen.queryByText("Osaka food")).toBeNull();
+    expect(screen.queryByText("Untagged note")).toBeNull();
     expect(screen.getByRole("button", { name: "Clear" })).toBeTruthy();
     expect(screen.getByRole("button", { name: "Remove kyoto" })).toBeTruthy();
-    // after filtering, the sole remaining kyoto tag button reflects the pressed state
     expect(screen.getByRole("button", { name: "kyoto" }).getAttribute("aria-pressed")).toBe("true");
+    expect(fetchedUrls(f)).toEqual(["/api/documents?tags=kyoto"]);
+
+    fireEvent.click(screen.getByRole("button", { name: "Remove kyoto" }));
+    expect(await screen.findByText("Untagged note")).toBeTruthy();
+    expect(screen.queryByRole("button", { name: "Clear" })).toBeNull();
+    expect(fetchedUrls(f)).toEqual(["/api/documents?tags=kyoto", "/api/documents"]);
   });
 
-  it("ANDs multiple selected tags", () => {
-    render(<LibraryList docs={tagged} />);
+  it("sends every selected tag (AND) and Clear reloads without tags", async () => {
+    const f = mockFetch({
+      "GET /api/documents?tags=travel": { ok: true, body: page(json(tagged.slice(0, 2))) },
+      "GET /api/documents?tags=travel,kyoto": { ok: true, body: page(json([tagged[0]])) },
+      "GET /api/documents": { ok: true, body: page(json(tagged)) },
+    });
+    render(<LibraryList kbId="kb1" initialPage={page(tagged)} />);
     fireEvent.click(screen.getAllByRole("button", { name: "travel" })[0]);
-    expect(screen.getByText("Kyoto guide")).toBeTruthy();
-    expect(screen.getByText("Osaka food")).toBeTruthy();
+    expect(await screen.findByText("Osaka food")).toBeTruthy();
     fireEvent.click(screen.getByRole("button", { name: "kyoto" }));
-    expect(screen.getByText("Kyoto guide")).toBeTruthy();
-    expect(screen.queryByText("Osaka food")).toBeNull();     // lacks 'kyoto'
+    await waitFor(() => expect(screen.queryByText("Osaka food")).toBeNull());
+    expect(await screen.findByText("Kyoto guide")).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: "Clear" }));
+    expect(await screen.findByText("Untagged note")).toBeTruthy();
+    expect(fetchedUrls(f)).toEqual(["/api/documents?tags=travel", "/api/documents?tags=travel,kyoto", "/api/documents"]);
   });
 
-  it("removes a tag via its × and Clear resets the filter", () => {
-    render(<LibraryList docs={tagged} />);
+  it("ignores a stale response after tags change", async () => {
+    const first = deferred();
+    const second = deferred();
+    mockFetch({ "GET /api/documents?tags=kyoto": () => first.promise, "GET /api/documents": () => second.promise });
+    render(<LibraryList kbId="kb1" initialPage={page(tagged)} />);
     fireEvent.click(screen.getByRole("button", { name: "kyoto" }));
     fireEvent.click(screen.getByRole("button", { name: "Remove kyoto" }));
-    expect(screen.getByText("Untagged note")).toBeTruthy(); // filter cleared
+    await act(async () => { second.resolve({ ok: true, body: page(json(tagged)) }); });
+    expect(await screen.findByText("Untagged note")).toBeTruthy();
+    const stale = [{ ...tagged[0], id: "dx", title: "Stale doc" }];
+    await act(async () => { first.resolve({ ok: true, body: page(json(stale)) }); });
+    expect(screen.queryByText("Stale doc")).toBeNull();
+    expect(screen.getByText("Untagged note")).toBeTruthy();
+  });
+
+  it("shows \"Couldn't load more\" with Retry on a failed page load; Retry refetches", async () => {
+    let calls = 0;
+    const f = mockFetch({ "GET /api/documents?cursor=c1": () => (++calls === 1 ? { ok: false } : { ok: true, body: page(json(more)) }) });
+    render(<LibraryList kbId="kb1" initialPage={page(tagged, "c1")} />);
+    intersect();
+    expect(await screen.findByText("Couldn't load more")).toBeTruthy();
+    expect(sentinel()).toBeNull(); // no auto-retry loop while errored
+    fireEvent.click(screen.getByRole("button", { name: "Retry" }));
+    expect(await screen.findByText("Page two doc")).toBeTruthy();
+    expect(screen.queryByText("Couldn't load more")).toBeNull();
+    expect(fetchedUrls(f)).toEqual(["/api/documents?cursor=c1", "/api/documents?cursor=c1"]);
+  });
+
+  it("resets to a new initialPage (after router.refresh) when no tags are selected", () => {
+    const f = mockFetch({});
+    const { rerender } = render(<LibraryList kbId="kb1" initialPage={page(tagged)} />);
+    const added = [{ ...tagged[0], id: "dn", title: "Just added" }, ...tagged];
+    rerender(<LibraryList kbId="kb1" initialPage={page(added)} />);
+    expect(screen.getByText("Just added")).toBeTruthy();
+    expect(f).not.toHaveBeenCalled();
+  });
+
+  describe("delete", () => {
+    const transitionEnd = (el: Element) =>
+      fireEvent(el, Object.assign(new Event("transitionend", { bubbles: true }), { propertyName: "grid-template-rows" }));
+    const confirmDelete = async (i: number) => {
+      fireEvent.click(screen.getAllByRole("button", { name: "Delete" })[i]);
+      fireEvent.click(within(await screen.findByRole("alertdialog")).getByRole("button", { name: "Delete" }));
+    };
+
+    it("calls DELETE, then animates and removes the card without router.refresh", async () => {
+      const f = mockFetch({ "DELETE /api/documents/d1": { ok: true } });
+      render(<LibraryList kbId="kb1" initialPage={page(tagged)} />);
+      await confirmDelete(0);
+      await waitFor(() => expect(screen.getByText("Kyoto guide").closest("[data-removing]")?.getAttribute("data-removing")).toBe(""));
+      expect(f).toHaveBeenCalledWith("/api/documents/d1", { method: "DELETE" });
+      transitionEnd(screen.getByText("Kyoto guide").closest("[data-removing]")!);
+      expect(screen.queryByText("Kyoto guide")).toBeNull();
+      expect(screen.getByText("Osaka food")).toBeTruthy();
+      expect(refresh).not.toHaveBeenCalled();
+    });
+
+    it("keeps the card and shows an error toast on a failed DELETE", async () => {
+      mockFetch({ "DELETE /api/documents/d1": { ok: false } });
+      render(<LibraryList kbId="kb1" initialPage={page(tagged)} />);
+      await confirmDelete(0);
+      await waitFor(() => expect(toast.error).toHaveBeenCalled());
+      expect(screen.getByText("Kyoto guide")).toBeTruthy();
+      expect(document.querySelectorAll("[data-removing='']").length).toBe(0);
+      expect(refresh).not.toHaveBeenCalled();
+    });
   });
 });

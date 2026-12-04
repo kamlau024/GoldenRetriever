@@ -1,6 +1,5 @@
 "use client";
 import { useEffect, useRef, useState } from "react";
-import { useRouter } from "next/navigation";
 import { toast } from "sonner";
 import { FileText, X } from "lucide-react";
 import { Card } from "@/components/ui/card";
@@ -16,12 +15,8 @@ import { statusBadgeClass, statusLabel, sourceLabel } from "@/lib/status";
 import { relativeTime } from "@/lib/relative-time";
 import { safeHref } from "@/components/chat";
 import { PassageCard } from "@/components/passage-card";
-import type { SearchPassage } from "@/lib/library-types";
-
-export interface LibraryDoc {
-  id: string; title: string | null; sourceUrl: string | null;
-  kind: string; captureMode: string; status: string; capturedAt: Date; tags: string[];
-}
+import type { LibraryDoc, SearchPassage } from "@/lib/library-types";
+import { useLibraryPages, type LibraryPage } from "@/lib/use-library-pages";
 
 function TitleLink({ doc }: { doc: LibraryDoc }) {
   const href = safeHref(doc.sourceUrl);
@@ -158,24 +153,51 @@ export function DocCards({ docs, busy, onDelete, onTagClick, isTagSelected, pass
   );
 }
 
-export function LibraryList({ docs }: { docs: LibraryDoc[] }) {
-  const router = useRouter();
+/** Observes a sentinel after the cards and asks for the next page when it nears the viewport. */
+function useInfiniteScroll(active: boolean, loading: boolean, onReach: () => void) {
+  const ref = useRef<HTMLDivElement>(null);
+  const cb = useRef(onReach);
+  cb.current = onReach;
+  // Re-observe after each load: a sentinel still in view after a short page re-fires on observe.
+  useEffect(() => {
+    const el = ref.current;
+    if (!active || !el) return;
+    const io = new IntersectionObserver((entries) => { if (entries.some((e) => e.isIntersecting)) cb.current(); }, { rootMargin: "0px 0px 600px 0px" });
+    io.observe(el);
+    return () => io.disconnect();
+  }, [active, loading]);
+  return ref;
+}
+
+export function LibraryList({ initialPage }: { kbId: string; initialPage: LibraryPage }) {
   const [busy, setBusy] = useState<string | null>(null);
   const [selected, setSelected] = useState<Set<string>>(new Set());
+  const [removing, setRemoving] = useState<Set<string>>(new Set());
+  const selectedArr = [...selected];
+  const { docs, loading, error, hasMore, loadMore, retry, removeLocal } = useLibraryPages(initialPage, selectedArr, true);
+  const showSentinel = hasMore && !error;
+  const sentinelRef = useInfiniteScroll(showSentinel, loading, loadMore);
 
   async function remove(id: string) {
     setBusy(id);
     try {
       const res = await fetch(`/api/documents/${id}`, { method: "DELETE" });
-      if (res.ok) { toast.success("Deleted"); router.refresh(); } else { toast.error("Couldn't delete"); }
+      if (res.ok) { toast.success("Deleted"); setRemoving((s) => new Set(s).add(id)); } else { toast.error("Couldn't delete"); }
+    } catch {
+      toast.error("Couldn't delete");
     } finally { setBusy(null); }
   }
+  const onRemoved = (id: string) => {
+    removeLocal(id);
+    setRemoving((s) => { const n = new Set(s); n.delete(id); return n; });
+  };
 
   const addTag = (t: string) => setSelected((s) => new Set(s).add(t));
   const removeTag = (t: string) => setSelected((s) => { const n = new Set(s); n.delete(t); return n; });
   const clearTags = () => setSelected(new Set());
 
-  if (docs.length === 0) {
+  const settledEmpty = docs.length === 0 && !loading && !error && !hasMore;
+  if (settledEmpty && selectedArr.length === 0) {
     return (
       <Card className="flex flex-col items-center gap-2 p-10 text-center">
         <FileText className="size-8 text-muted-foreground" />
@@ -184,11 +206,8 @@ export function LibraryList({ docs }: { docs: LibraryDoc[] }) {
     );
   }
 
-  const selectedArr = [...selected];
-  const visible = selectedArr.length === 0 ? docs : docs.filter((d) => selectedArr.every((t) => d.tags.includes(t)));
-
   return (
-    <div className="space-y-3">
+    <div className="space-y-3" aria-busy={loading || undefined}>
       {selectedArr.length > 0 && (
         <div className="flex flex-wrap items-center gap-2">
           <Button size="sm" variant="outline" onClick={clearTags}>Clear</Button>
@@ -203,10 +222,21 @@ export function LibraryList({ docs }: { docs: LibraryDoc[] }) {
         </div>
       )}
 
-      {visible.length === 0 ? (
+      {settledEmpty ? (
         <Card className="p-6 text-center text-sm text-muted-foreground">No documents match the selected tags.</Card>
       ) : (
-        <DocCards docs={visible} busy={busy} onDelete={remove} onTagClick={addTag} isTagSelected={(t) => selected.has(t)} />
+        <DocCards
+          docs={docs} busy={busy} onDelete={remove} onTagClick={addTag} isTagSelected={(t) => selected.has(t)}
+          removing={removing} onRemoved={onRemoved}
+        />
+      )}
+
+      {showSentinel && <div ref={sentinelRef} data-library-sentinel="" aria-hidden className="h-px" />}
+      {error && (
+        <div role="alert" className="flex items-center justify-center gap-3 py-2 text-sm text-muted-foreground">
+          <span>Couldn&apos;t load more</span>
+          <Button size="sm" variant="outline" onClick={retry}>Retry</Button>
+        </div>
       )}
     </div>
   );
