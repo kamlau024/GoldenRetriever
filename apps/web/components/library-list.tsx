@@ -231,6 +231,7 @@ export function LibraryList({ initialPage }: { kbId: string; initialPage: Librar
         />
       )}
 
+      {loading && <div role="status" className="py-2 text-center text-sm text-muted-foreground">Loading…</div>}
       {showSentinel && <div ref={sentinelRef} data-library-sentinel="" aria-hidden className="h-px" />}
       {error && (
         <div role="alert" className="flex items-center justify-center gap-3 py-2 text-sm text-muted-foreground">

@@ -262,11 +262,15 @@ describe("LibraryList", () => {
     const d = deferred();
     const f = mockFetch({ "GET /api/documents?cursor=c1": () => d.promise });
     render(<LibraryList kbId="kb1" initialPage={page(tagged, "c1")} />);
+    expect(screen.queryByRole("status")).toBeNull();
     intersect();
     intersect();
     expect(f).toHaveBeenCalledTimes(1);
+    expect(screen.getByRole("status").textContent).toBe("Loading…");
+    expect(screen.getByText("Kyoto guide")).toBeTruthy(); // loading row sits below the existing cards
     await act(async () => { d.resolve({ ok: true, body: page(json(more)) }); });
     expect(await screen.findByText("Page two doc")).toBeTruthy();
+    expect(screen.queryByRole("status")).toBeNull();
     expect(f).toHaveBeenCalledTimes(1);
   });
 
@@ -278,7 +282,10 @@ describe("LibraryList", () => {
     render(<LibraryList kbId="kb1" initialPage={page(tagged)} />);
     expect(screen.getByRole("button", { name: "kyoto" }).getAttribute("aria-pressed")).toBe("false");
     fireEvent.click(screen.getByRole("button", { name: "kyoto" }));
+    expect(screen.getByRole("status").textContent).toBe("Loading…"); // in place of the list while page 1 loads
+    expect(screen.queryByText("Osaka food")).toBeNull();
     expect(await screen.findByText("Kyoto guide")).toBeTruthy();
+    expect(screen.queryByRole("status")).toBeNull();
     expect(screen.queryByText("Osaka food")).toBeNull();
     expect(screen.queryByText("Untagged note")).toBeNull();
     expect(screen.getByRole("button", { name: "Clear" })).toBeTruthy();
@@ -344,6 +351,21 @@ describe("LibraryList", () => {
     rerender(<LibraryList kbId="kb1" initialPage={page(added)} />);
     expect(screen.getByText("Just added")).toBeTruthy();
     expect(f).not.toHaveBeenCalled();
+  });
+
+  it("with a tag selected, a new initialPage (after Add) reloads page 1 with the current tags", async () => {
+    let call = 0;
+    const added = { ...tagged[0], id: "dn", title: "Just added kyoto" };
+    const f = mockFetch({
+      "GET /api/documents?tags=kyoto": () => ({ ok: true, body: page(json(++call === 1 ? [tagged[0]] : [added, tagged[0]])) }),
+    });
+    const { rerender } = render(<LibraryList kbId="kb1" initialPage={page(tagged)} />);
+    fireEvent.click(screen.getByRole("button", { name: "kyoto" }));
+    expect(await screen.findByText("Kyoto guide")).toBeTruthy();
+    rerender(<LibraryList kbId="kb1" initialPage={page([added, ...tagged])} />);
+    expect(await screen.findByText("Just added kyoto")).toBeTruthy();
+    expect(screen.queryByText("Osaka food")).toBeNull(); // unfiltered server page was not adopted
+    expect(fetchedUrls(f)).toEqual(["/api/documents?tags=kyoto", "/api/documents?tags=kyoto"]);
   });
 
   describe("delete", () => {

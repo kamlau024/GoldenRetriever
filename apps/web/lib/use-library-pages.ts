@@ -68,17 +68,20 @@ export function useLibraryPages(initialPage: LibraryPage, tags: string[], enable
     if (enabled) reload(); else cancel();
   }, [tagKey, enabled, reload, cancel]);
 
-  // router.refresh() (e.g. after Add) hands us a fresh server page 1; adopt it when unfiltered.
+  // router.refresh() (e.g. after Add) hands us a fresh, unfiltered server page 1: adopt it when no
+  // tags are selected; otherwise refetch page 1 with the current tags so the new item shows on top.
+  const enabledRef = useRef(enabled);
+  enabledRef.current = enabled;
   const prevInitial = useRef(initialPage);
   useEffect(() => {
     if (prevInitial.current === initialPage) return;
     prevInitial.current = initialPage;
-    if (tagsRef.current.length) return;
+    if (tagsRef.current.length) { if (enabledRef.current) reload(); return; }
     cancel();
     setDocs(initialPage.documents);
     setCursor(initialPage.nextCursor);
     setError(false);
-  }, [initialPage, cancel]);
+  }, [initialPage, cancel, reload]);
 
   const loadMore = useCallback(() => {
     if (!enabled || inFlight.current || error || cursor === null) return;
