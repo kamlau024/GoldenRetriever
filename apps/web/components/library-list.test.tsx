@@ -399,3 +399,270 @@ describe("LibraryList", () => {
     });
   });
 });
+
+// ---- LibraryList (search mode) ----
+
+describe("LibraryList search", () => {
+  beforeEach(() => { FakeIO.instances = []; vi.stubGlobal("IntersectionObserver", FakeIO); vi.clearAllMocks(); });
+  afterEach(() => vi.unstubAllGlobals());
+
+  const sdoc = (d: LibraryDoc, n = 1) => ({ ...d, capturedAt: d.capturedAt.toISOString(), passages: Array.from({ length: n }, (_, i) => ({ chunkId: `${d.id}-c${i}`, content: `${d.title} passage ${i + 1}` })) });
+  const notLoaded: LibraryDoc = { id: "d7", title: "Old travel diary", sourceUrl: null, kind: "web", captureMode: "url_fetch", status: "ready", capturedAt: new Date("2025-01-01T00:00:00Z"), tags: ["travel"] };
+  // best match first: d4, d7 (not in the browse list), d2, d1
+  const results = { documents: [sdoc(tagged[1], 2), sdoc(notLoaded), sdoc(tagged[2]), sdoc(tagged[0])] };
+  const cardTitles = () => [...document.querySelectorAll("span.min-w-0.font-medium")].map((el) => el.textContent);
+  const box = () => screen.getByPlaceholderText("Search your library…") as HTMLInputElement;
+  const search = (q: string) => {
+    fireEvent.change(box(), { target: { value: q } });
+    fireEvent.click(screen.getByRole("button", { name: "Search" }));
+  };
+  const searchCalls = (f: ReturnType<typeof mockFetch>) => f.mock.calls.filter((c) => c[0] === "/api/search").map((c) => JSON.parse(String(c[1]?.body)));
+
+  it("submitting a query POSTs { kbId, query } (trimmed) and shows only result cards, best match first", async () => {
+    const f = mockFetch({ "POST /api/search": { ok: true, body: results } });
+    render(<LibraryList kbId="kb1" initialPage={page(tagged)} />);
+    search("  kyoto trip  ");
+    await waitFor(() => expect(cardTitles()).toEqual(["Osaka food", "Old travel diary", "Untagged note", "Kyoto guide"]));
+    expect(searchCalls(f)).toEqual([{ kbId: "kb1", query: "kyoto trip" }]);
+    expect(f.mock.calls[0][1]?.method).toBe("POST");
+    expect(sentinel()).toBeNull();
+    expect(document.body.textContent).not.toMatch(/NaN|Invalid/); // capturedAt revived
+  });
+
+  it("submitting with Enter (form submit) also searches", async () => {
+    const f = mockFetch({ "POST /api/search": { ok: true, body: results } });
+    render(<LibraryList kbId="kb1" initialPage={page(tagged)} />);
+    fireEvent.change(box(), { target: { value: "kyoto" } });
+    fireEvent.submit(box().closest("form")!);
+    expect(await screen.findByText("Old travel diary")).toBeTruthy();
+    expect(searchCalls(f)).toEqual([{ kbId: "kb1", query: "kyoto" }]);
+  });
+
+  it("whitespace-only query does nothing", () => {
+    const f = mockFetch({});
+    render(<LibraryList kbId="kb1" initialPage={page(tagged)} />);
+    search("   ");
+    fireEvent.submit(box().closest("form")!);
+    expect(f).not.toHaveBeenCalled();
+    expect(screen.getByRole("button", { name: "Search" }).getAttribute("aria-busy")).toBeNull();
+    expect(screen.queryByRole("button", { name: "Clear search" })).toBeNull();
+    expect(cardTitles()).toEqual(["Kyoto guide", "Osaka food", "Untagged note"]);
+  });
+
+  it("result cards show citation buttons; browse cards don't", async () => {
+    mockFetch({ "POST /api/search": { ok: true, body: results } });
+    render(<LibraryList kbId="kb1" initialPage={page(tagged, "c1")} />);
+    expect(screen.queryByRole("button", { name: /Show citation/ })).toBeNull();
+    search("kyoto");
+    await screen.findByText("Old travel diary");
+    // d4 has 2 passages, the others 1 each
+    expect(screen.getAllByRole("button", { name: "Show citation 1" }).length).toBe(4);
+    expect(screen.getAllByRole("button", { name: "Show citation 2" }).length).toBe(1);
+    fireEvent.click(screen.getAllByRole("button", { name: "Show citation 2" })[0]);
+    expect(await screen.findByText("Osaka food passage 2")).toBeTruthy();
+  });
+
+  it("selecting a tag during a search filters results in the browser (no /api/documents call)", async () => {
+    const f = mockFetch({ "POST /api/search": { ok: true, body: results } });
+    render(<LibraryList kbId="kb1" initialPage={page(tagged)} />);
+    search("kyoto");
+    await screen.findByText("Old travel diary");
+    fireEvent.click(screen.getAllByRole("button", { name: "travel" })[0]);
+    expect(cardTitles()).toEqual(["Osaka food", "Old travel diary", "Kyoto guide"]);
+    fireEvent.click(screen.getByRole("button", { name: "kyoto" }));
+    expect(cardTitles()).toEqual(["Kyoto guide"]);
+    fireEvent.click(screen.getByRole("button", { name: "Remove kyoto" }));
+    expect(cardTitles()).toEqual(["Osaka food", "Old travel diary", "Kyoto guide"]);
+    expect(screen.queryByRole("status")).toBeNull();
+    expect(fetchedUrls(f)).toEqual(["/api/search"]);
+  });
+
+  it("tag first, then search yields the same cards as search first, then tag", async () => {
+    mockFetch({
+      "POST /api/search": { ok: true, body: results },
+      "GET /api/documents?tags=travel": { ok: true, body: page(json(tagged.slice(0, 2))) },
+    });
+    const a = render(<LibraryList kbId="kb1" initialPage={page(tagged)} />);
+    fireEvent.click(screen.getAllByRole("button", { name: "travel" })[0]);
+    await waitFor(() => expect(screen.queryByText("Untagged note")).toBeNull());
+    search("kyoto");
+    await screen.findByText("Old travel diary");
+    const tagFirst = cardTitles();
+    a.unmount();
+
+    render(<LibraryList kbId="kb1" initialPage={page(tagged)} />);
+    search("kyoto");
+    await screen.findByText("Old travel diary");
+    fireEvent.click(screen.getAllByRole("button", { name: "travel" })[0]);
+    expect(cardTitles()).toEqual(tagFirst);
+    expect(tagFirst).toEqual(["Osaka food", "Old travel diary", "Kyoto guide"]);
+  });
+
+  it("Clear search (aria-label \"Clear search\") returns to browse mode and reloads page 1 with current tags", async () => {
+    const f = mockFetch({
+      "POST /api/search": { ok: true, body: results },
+      "GET /api/documents?tags=travel": { ok: true, body: page(json(tagged.slice(0, 2)), "c2") },
+    });
+    render(<LibraryList kbId="kb1" initialPage={page(tagged)} />);
+    expect(screen.queryByRole("button", { name: "Clear search" })).toBeNull();
+    search("kyoto");
+    await screen.findByText("Old travel diary");
+    fireEvent.click(screen.getAllByRole("button", { name: "travel" })[0]);
+    fireEvent.click(screen.getByRole("button", { name: "Clear search" }));
+    await waitFor(() => expect(cardTitles()).toEqual(["Kyoto guide", "Osaka food"]));
+    expect(screen.queryByRole("button", { name: /Show citation/ })).toBeNull();
+    expect(screen.queryByRole("button", { name: "Clear search" })).toBeNull();
+    expect(box().value).toBe("");
+    expect(sentinel()).not.toBeNull(); // infinite scroll is back
+    expect(fetchedUrls(f)).toEqual(["/api/search", "/api/documents?tags=travel"]);
+  });
+
+  it("shows “No matches for …” when the search returns nothing", async () => {
+    mockFetch({ "POST /api/search": { ok: true, body: { documents: [] } } });
+    render(<LibraryList kbId="kb1" initialPage={page(tagged)} />);
+    search("xyzzy");
+    expect(await screen.findByText("No matches for “xyzzy”.")).toBeTruthy();
+    expect(screen.getByRole("button", { name: "Clear search" })).toBeTruthy();
+    expect(cardTitles()).toEqual([]);
+    expect(screen.queryByText(/nothing saved yet/i)).toBeNull();
+  });
+
+  it("shows “No documents match your search and selected tags.” when tags filter every result out", async () => {
+    mockFetch({
+      "GET /api/documents?tags=kyoto": { ok: true, body: page(json([tagged[0]])) },
+      // results carry no "kyoto" tag
+      "POST /api/search": { ok: true, body: { documents: [sdoc(tagged[1]), sdoc(tagged[2])] } },
+    });
+    render(<LibraryList kbId="kb1" initialPage={page(tagged)} />);
+    fireEvent.click(screen.getByRole("button", { name: "kyoto" }));
+    await waitFor(() => expect(cardTitles()).toEqual(["Kyoto guide"]));
+    search("osaka");
+    expect(await screen.findByText("No documents match your search and selected tags.")).toBeTruthy();
+    expect(screen.queryByText("No documents match the selected tags.")).toBeNull();
+    expect(screen.queryByText(/No matches for/)).toBeNull();
+    expect(cardTitles()).toEqual([]);
+    fireEvent.click(screen.getByRole("button", { name: "Remove kyoto" }));
+    expect(cardTitles()).toEqual(["Osaka food", "Untagged note"]);
+  });
+
+  it("the Search button shows a busy state while a search is pending; current cards remain", async () => {
+    const d = deferred();
+    mockFetch({ "POST /api/search": () => d.promise });
+    render(<LibraryList kbId="kb1" initialPage={page(tagged)} />);
+    const btn = screen.getByRole("button", { name: "Search" });
+    expect(btn.getAttribute("aria-busy")).toBeNull();
+    search("kyoto");
+    expect(btn.getAttribute("aria-busy")).toBe("true");
+    expect(cardTitles()).toEqual(["Kyoto guide", "Osaka food", "Untagged note"]);
+    expect(screen.queryByRole("button", { name: /Show citation/ })).toBeNull();
+    // tags stay clickable while pending
+    expect((screen.getByRole("button", { name: "kyoto" }) as HTMLButtonElement).disabled).toBe(false);
+    await act(async () => { d.resolve({ ok: true, body: results }); });
+    expect(btn.getAttribute("aria-busy")).toBeNull();
+    expect(cardTitles()).toEqual(["Osaka food", "Old travel diary", "Untagged note", "Kyoto guide"]);
+  });
+
+  it("a slower earlier search resolving last does not replace the newer result", async () => {
+    const slow = deferred();
+    const fast = deferred();
+    let call = 0;
+    mockFetch({ "POST /api/search": () => (++call === 1 ? slow.promise : fast.promise) });
+    render(<LibraryList kbId="kb1" initialPage={page(tagged)} />);
+    search("first");
+    search("second");
+    await act(async () => { fast.resolve({ ok: true, body: { documents: [sdoc(notLoaded)] } }); });
+    expect(cardTitles()).toEqual(["Old travel diary"]);
+    expect(screen.getByRole("button", { name: "Search" }).getAttribute("aria-busy")).toBeNull();
+    await act(async () => { slow.resolve({ ok: true, body: { documents: [sdoc(tagged[0])] } }); });
+    expect(cardTitles()).toEqual(["Old travel diary"]);
+  });
+
+  it("a search pending when Clear search is clicked is discarded", async () => {
+    const d = deferred();
+    mockFetch({
+      "POST /api/search": { ok: true, body: results },
+      "GET /api/documents": { ok: true, body: page(json(tagged)) },
+    });
+    render(<LibraryList kbId="kb1" initialPage={page(tagged)} />);
+    search("kyoto");
+    await screen.findByText("Old travel diary");
+    mockFetch({ "POST /api/search": () => d.promise, "GET /api/documents": { ok: true, body: page(json(tagged)) } });
+    search("newer");
+    fireEvent.click(screen.getByRole("button", { name: "Clear search" }));
+    await waitFor(() => expect(cardTitles()).toEqual(["Kyoto guide", "Osaka food", "Untagged note"]));
+    await act(async () => { d.resolve({ ok: true, body: { documents: [sdoc(notLoaded)] } }); });
+    expect(cardTitles()).toEqual(["Kyoto guide", "Osaka food", "Untagged note"]);
+    expect(screen.getByRole("button", { name: "Search" }).getAttribute("aria-busy")).toBeNull();
+  });
+
+  it("deleting a card during a search removes it from the results and from the browse list", async () => {
+    const f = mockFetch({
+      "POST /api/search": { ok: true, body: results },
+      "DELETE /api/documents/d4": { ok: true },
+    });
+    render(<LibraryList kbId="kb1" initialPage={page(tagged)} />);
+    search("kyoto");
+    await screen.findByText("Old travel diary");
+    // open a citation on another card: deleting d4 must not close it
+    fireEvent.click(screen.getAllByRole("button", { name: "Show citation 1" })[1]);
+    expect(await screen.findByText("Old travel diary passage 1")).toBeTruthy();
+    fireEvent.click(screen.getAllByRole("button", { name: "Delete" })[0]);
+    fireEvent.click(within(await screen.findByRole("alertdialog")).getByRole("button", { name: "Delete" }));
+    await waitFor(() => expect(screen.getByText("Osaka food").closest("[data-removing]")?.getAttribute("data-removing")).toBe(""));
+    fireEvent(screen.getByText("Osaka food").closest("[data-removing]")!, Object.assign(new Event("transitionend", { bubbles: true }), { propertyName: "grid-template-rows" }));
+    expect(cardTitles()).toEqual(["Old travel diary", "Untagged note", "Kyoto guide"]);
+    expect(screen.getAllByRole("button", { name: "Show citation 1" })[0].getAttribute("aria-expanded")).toBe("true");
+
+    // clear search afterwards: page 1 reloads from the server (which no longer has d4) → still gone
+    mockFetch({ "GET /api/documents": { ok: true, body: page(json(tagged.filter((d) => d.id !== "d4"))) } });
+    fireEvent.click(screen.getByRole("button", { name: "Clear search" }));
+    await waitFor(() => expect(cardTitles()).toEqual(["Kyoto guide", "Untagged note"]));
+    expect(screen.queryByText("Osaka food")).toBeNull();
+    expect(fetchedUrls(f)).toEqual(["/api/search", "/api/documents/d4"]);
+  });
+
+  it("a search response that arrives after a delete does not bring the deleted card back", async () => {
+    const pending = deferred();
+    let call = 0;
+    mockFetch({
+      "POST /api/search": () => (++call === 1 ? { ok: true, body: results } : pending.promise),
+      "DELETE /api/documents/d4": { ok: true },
+    });
+    render(<LibraryList kbId="kb1" initialPage={page(tagged)} />);
+    search("kyoto");
+    await screen.findByText("Old travel diary");
+    search("kyoto again"); // issued before the delete reaches the server
+    fireEvent.click(screen.getAllByRole("button", { name: "Delete" })[0]);
+    fireEvent.click(within(await screen.findByRole("alertdialog")).getByRole("button", { name: "Delete" }));
+    await waitFor(() => expect(screen.getByText("Osaka food").closest("[data-removing]")?.getAttribute("data-removing")).toBe(""));
+    fireEvent(screen.getByText("Osaka food").closest("[data-removing]")!, Object.assign(new Event("transitionend", { bubbles: true }), { propertyName: "grid-template-rows" }));
+    await act(async () => { pending.resolve({ ok: true, body: results }); });
+    expect(cardTitles()).toEqual(["Old travel diary", "Untagged note", "Kyoto guide"]);
+  });
+
+  it("a failed search shows toast.error and keeps previous cards, tags and search state", async () => {
+    let call = 0;
+    mockFetch({ "POST /api/search": () => (++call === 1 ? { ok: true, body: results } : { ok: false }) });
+    render(<LibraryList kbId="kb1" initialPage={page(tagged)} />);
+    search("kyoto");
+    await screen.findByText("Old travel diary");
+    fireEvent.click(screen.getAllByRole("button", { name: "travel" })[0]);
+    expect(cardTitles()).toEqual(["Osaka food", "Old travel diary", "Kyoto guide"]);
+    search("broken");
+    await waitFor(() => expect(toast.error).toHaveBeenCalledTimes(1));
+    expect(screen.getByRole("button", { name: "Search" }).getAttribute("aria-busy")).toBeNull();
+    expect(cardTitles()).toEqual(["Osaka food", "Old travel diary", "Kyoto guide"]);
+    expect(screen.getByRole("button", { name: "Remove travel" })).toBeTruthy();
+    expect(screen.getByRole("button", { name: "Clear search" })).toBeTruthy();
+    expect(screen.getAllByRole("button", { name: "Show citation 1" }).length).toBe(3);
+  });
+
+  it("a network error during search shows toast.error and keeps browse cards", async () => {
+    vi.stubGlobal("fetch", vi.fn(async () => { throw new Error("offline"); }));
+    render(<LibraryList kbId="kb1" initialPage={page(tagged)} />);
+    search("kyoto");
+    await waitFor(() => expect(toast.error).toHaveBeenCalledTimes(1));
+    expect(cardTitles()).toEqual(["Kyoto guide", "Osaka food", "Untagged note"]);
+    expect(screen.queryByRole("button", { name: "Clear search" })).toBeNull();
+  });
+});

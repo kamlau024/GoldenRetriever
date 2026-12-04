@@ -15,7 +15,9 @@ import { statusBadgeClass, statusLabel, sourceLabel } from "@/lib/status";
 import { relativeTime } from "@/lib/relative-time";
 import { safeHref } from "@/components/chat";
 import { PassageCard } from "@/components/passage-card";
-import type { LibraryDoc, SearchPassage } from "@/lib/library-types";
+import { LibrarySearchForm } from "@/components/library-search-form";
+import { reviveDoc, type LibraryDoc, type SearchDoc, type SearchPassage } from "@/lib/library-types";
+import { filterSearchResults } from "@/lib/library-filter";
 import { useLibraryPages, type LibraryPage } from "@/lib/use-library-pages";
 
 function TitleLink({ doc }: { doc: LibraryDoc }) {
@@ -169,13 +171,62 @@ function useInfiniteScroll(active: boolean, loading: boolean, onReach: () => voi
   return ref;
 }
 
-export function LibraryList({ initialPage }: { kbId: string; initialPage: LibraryPage }) {
+interface SearchState {
+  query: string;
+  docs: SearchDoc[];
+  /** Built once per search response, so open citations survive re-renders and deletes. */
+  passages: Map<string, SearchPassage[]>;
+}
+
+/**
+ * Library search: the latest submitted query wins (stale responses are ignored); a failed search
+ * leaves the previous state unchanged. `removeDoc` drops a deleted doc from the current result and
+ * from any response still in flight.
+ */
+function useLibrarySearch(kbId: string) {
+  const [search, setSearch] = useState<SearchState | null>(null);
+  const [pending, setPending] = useState(false);
+  const reqId = useRef(0);
+  const deleted = useRef(new Set<string>());
+
+  async function run(query: string) {
+    const id = ++reqId.current;
+    setPending(true);
+    try {
+      const res = await fetch("/api/search", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ kbId, query }) });
+      if (!res.ok) throw new Error(`POST /api/search ${res.status}`);
+      const body = (await res.json()) as { documents: (Omit<SearchDoc, "capturedAt"> & { capturedAt: string })[] };
+      if (id !== reqId.current) return;
+      const docs = body.documents.map(reviveDoc).filter((d) => !deleted.current.has(d.id));
+      setSearch({ query, docs, passages: new Map(docs.map((d) => [d.id, d.passages])) });
+    } catch {
+      if (id !== reqId.current) return;
+      toast.error("Couldn't search");
+    } finally {
+      if (id === reqId.current) setPending(false);
+    }
+  }
+  function clear() {
+    reqId.current++;
+    setPending(false);
+    setSearch(null);
+  }
+  function removeDoc(docId: string) {
+    deleted.current.add(docId);
+    setSearch((s) => s && { ...s, docs: s.docs.filter((d) => d.id !== docId) });
+  }
+  return { search, pending, run, clear, removeDoc };
+}
+
+export function LibraryList({ kbId, initialPage }: { kbId: string; initialPage: LibraryPage }) {
   const [busy, setBusy] = useState<string | null>(null);
   const [selected, setSelected] = useState<Set<string>>(new Set());
   const [removing, setRemoving] = useState<Set<string>>(new Set());
   const selectedArr = [...selected];
-  const { docs, loading, error, hasMore, loadMore, retry, removeLocal } = useLibraryPages(initialPage, selectedArr, true);
-  const showSentinel = hasMore && !error;
+  const { search, pending, run, clear, removeDoc } = useLibrarySearch(kbId);
+  const browsing = search === null;
+  const { docs, loading, error, hasMore, loadMore, retry, reload, removeLocal } = useLibraryPages(initialPage, selectedArr, browsing);
+  const showSentinel = browsing && hasMore && !error;
   const sentinelRef = useInfiniteScroll(showSentinel, loading, loadMore);
 
   async function remove(id: string) {
@@ -189,14 +240,17 @@ export function LibraryList({ initialPage }: { kbId: string; initialPage: Librar
   }
   const onRemoved = (id: string) => {
     removeLocal(id);
+    removeDoc(id);
     setRemoving((s) => { const n = new Set(s); n.delete(id); return n; });
   };
 
+  const clearSearch = () => { clear(); reload(); };
   const addTag = (t: string) => setSelected((s) => new Set(s).add(t));
   const removeTag = (t: string) => setSelected((s) => { const n = new Set(s); n.delete(t); return n; });
   const clearTags = () => setSelected(new Set());
 
-  const settledEmpty = docs.length === 0 && !loading && !error && !hasMore;
+  const visible = search ? filterSearchResults(search.docs, selectedArr) : docs;
+  const settledEmpty = browsing && docs.length === 0 && !loading && !error && !hasMore;
   if (settledEmpty && selectedArr.length === 0) {
     return (
       <Card className="flex flex-col items-center gap-2 p-10 text-center">
@@ -206,8 +260,15 @@ export function LibraryList({ initialPage }: { kbId: string; initialPage: Librar
     );
   }
 
+  let empty: string | null = null;
+  if (search && search.docs.length === 0) empty = `No matches for “${search.query}”.`;
+  else if (search && visible.length === 0) empty = "No documents match your search and selected tags.";
+  else if (settledEmpty) empty = "No documents match the selected tags.";
+
   return (
-    <div className="space-y-3" aria-busy={loading || undefined}>
+    <div className="space-y-3" aria-busy={(browsing && loading) || undefined}>
+      <LibrarySearchForm pending={pending} active={!browsing} onSearch={(q) => void run(q)} onClear={clearSearch} />
+
       {selectedArr.length > 0 && (
         <div className="flex flex-wrap items-center gap-2">
           <Button size="sm" variant="outline" onClick={clearTags}>Clear</Button>
@@ -222,18 +283,18 @@ export function LibraryList({ initialPage }: { kbId: string; initialPage: Librar
         </div>
       )}
 
-      {settledEmpty ? (
-        <Card className="p-6 text-center text-sm text-muted-foreground">No documents match the selected tags.</Card>
+      {empty ? (
+        <Card className="p-6 text-center text-sm text-muted-foreground">{empty}</Card>
       ) : (
         <DocCards
-          docs={docs} busy={busy} onDelete={remove} onTagClick={addTag} isTagSelected={(t) => selected.has(t)}
-          removing={removing} onRemoved={onRemoved}
+          docs={visible} busy={busy} onDelete={remove} onTagClick={addTag} isTagSelected={(t) => selected.has(t)}
+          passages={search?.passages} removing={removing} onRemoved={onRemoved}
         />
       )}
 
-      {loading && <div role="status" className="py-2 text-center text-sm text-muted-foreground">Loading…</div>}
+      {browsing && loading && <div role="status" className="py-2 text-center text-sm text-muted-foreground">Loading…</div>}
       {showSentinel && <div ref={sentinelRef} data-library-sentinel="" aria-hidden className="h-px" />}
-      {error && (
+      {browsing && error && (
         <div role="alert" className="flex items-center justify-center gap-3 py-2 text-sm text-muted-foreground">
           <span>Couldn&apos;t load more</span>
           <Button size="sm" variant="outline" onClick={retry}>Retry</Button>
