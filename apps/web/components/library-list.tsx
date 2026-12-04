@@ -1,5 +1,5 @@
 "use client";
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { useRouter } from "next/navigation";
 import { toast } from "sonner";
 import { FileText, X } from "lucide-react";
@@ -15,6 +15,8 @@ import { KindIcon } from "@/components/kind-icon";
 import { statusBadgeClass, statusLabel, sourceLabel } from "@/lib/status";
 import { relativeTime } from "@/lib/relative-time";
 import { safeHref } from "@/components/chat";
+import { PassageCard } from "@/components/passage-card";
+import type { SearchPassage } from "@/lib/library-types";
 
 export interface LibraryDoc {
   id: string; title: string | null; sourceUrl: string | null;
@@ -62,25 +64,55 @@ function DeleteDoc({ label, disabled, onConfirm }: { label: string; disabled: bo
   );
 }
 
-export function DocCards({ docs, busy, onDelete, onTagClick, isTagSelected }: {
+/** Per-card open passage state; resets when a new search supplies a new passages map. */
+function useOpenPassages(passages: Map<string, SearchPassage[]> | undefined) {
+  const [open, setOpen] = useState<Map<string, Set<number>>>(new Map());
+  // A new search (new passages map) closes every card's passages.
+  useEffect(() => { setOpen(new Map()); }, [passages]);
+  const toggle = (docId: string, n: number) => setOpen((m) => {
+    const next = new Map(m);
+    const set = new Set(next.get(docId));
+    if (!set.delete(n)) set.add(n);
+    next.set(docId, set);
+    return next;
+  });
+  return { isOpen: (docId: string, n: number) => open.get(docId)?.has(n) ?? false, toggle };
+}
+
+export function DocCards({ docs, busy, onDelete, onTagClick, isTagSelected, passages }: {
   docs: LibraryDoc[]; busy: string | null; onDelete: (id: string) => void; onTagClick?: (tag: string) => void; isTagSelected?: (tag: string) => boolean;
+  passages?: Map<string, SearchPassage[]>;
 }) {
+  const { isOpen, toggle } = useOpenPassages(passages);
   return (
     <div className="space-y-2">
-      {docs.map((d) => (
-        <Card key={d.id} className="p-3">
-          <div className="flex items-start justify-between gap-2">
-            <span className="flex min-w-0 items-center gap-2 font-medium"><KindIcon kind={d.kind} /><TitleLink doc={d} /></span>
-            <DeleteDoc label={d.title ?? "Untitled"} disabled={busy === d.id} onConfirm={() => onDelete(d.id)} />
-          </div>
-          <div className="mt-2 flex flex-wrap items-center gap-2 text-xs text-muted-foreground">
-            <Badge className={cn("border-transparent", statusBadgeClass(d.status))}>{statusLabel(d.status)}</Badge>
-            <Badge variant="secondary">{sourceLabel(d.captureMode)}</Badge>
-            <span>{relativeTime(d.capturedAt)}</span>
-          </div>
-          {d.tags.length ? <div className="mt-2"><Tags tags={d.tags} onClick={onTagClick} isSelected={isTagSelected} /></div> : null}
-        </Card>
-      ))}
+      {docs.map((d) => {
+        const ps = passages?.get(d.id) ?? [];
+        return (
+          <Card key={d.id} className="p-3">
+            <div className="flex items-start justify-between gap-2">
+              <span className="flex min-w-0 items-center gap-2 font-medium"><KindIcon kind={d.kind} /><TitleLink doc={d} /></span>
+              <div className="flex shrink-0 items-center gap-1">
+                {ps.map((_, i) => (
+                  <button
+                    key={i} type="button" onClick={() => toggle(d.id, i + 1)}
+                    aria-label={`Show citation ${i + 1}`} aria-expanded={isOpen(d.id, i + 1)}
+                    className="rounded px-1.5 py-0.5 text-xs font-medium text-amber-700 outline-none hover:bg-amber-100 focus-visible:ring-2 focus-visible:ring-ring aria-expanded:bg-amber-100 dark:text-amber-300 dark:hover:bg-amber-950/60 dark:aria-expanded:bg-amber-950/60"
+                  >[{i + 1}]</button>
+                ))}
+                <DeleteDoc label={d.title ?? "Untitled"} disabled={busy === d.id} onConfirm={() => onDelete(d.id)} />
+              </div>
+            </div>
+            {ps.map((p, i) => <PassageCard key={p.chunkId} n={i + 1} content={p.content} open={isOpen(d.id, i + 1)} />)}
+            <div className="mt-2 flex flex-wrap items-center gap-2 text-xs text-muted-foreground">
+              <Badge className={cn("border-transparent", statusBadgeClass(d.status))}>{statusLabel(d.status)}</Badge>
+              <Badge variant="secondary">{sourceLabel(d.captureMode)}</Badge>
+              <span>{relativeTime(d.capturedAt)}</span>
+            </div>
+            {d.tags.length ? <div className="mt-2"><Tags tags={d.tags} onClick={onTagClick} isSelected={isTagSelected} /></div> : null}
+          </Card>
+        );
+      })}
     </div>
   );
 }

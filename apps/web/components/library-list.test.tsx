@@ -1,5 +1,5 @@
 import { describe, it, expect, vi } from "vitest";
-import { render, screen, fireEvent, within } from "@testing-library/react";
+import { render, screen, fireEvent, within, waitFor } from "@testing-library/react";
 
 vi.mock("next/navigation", () => ({ useRouter: () => ({ refresh: vi.fn() }) }));
 vi.mock("sonner", () => ({ toast: { success: vi.fn(), error: vi.fn() } }));
@@ -22,6 +22,57 @@ describe("DocCards", () => {
     fireEvent.click(screen.getAllByRole("button", { name: "Delete" })[0]);
     fireEvent.click(within(await screen.findByRole("alertdialog")).getByRole("button", { name: "Delete" }));
     expect(onDelete).toHaveBeenCalledWith("d1");
+  });
+});
+
+describe("DocCards passages", () => {
+  const passages = () => new Map([["d1", [{ chunkId: "c1", content: "first passage" }, { chunkId: "c2", content: "second passage" }]]]);
+  const noop = () => {};
+
+  it("shows no citation buttons without passages", () => {
+    render(<DocCards docs={docs} busy={null} onDelete={noop} />);
+    expect(screen.queryByRole("button", { name: /Show citation/ })).toBeNull();
+  });
+
+  it("renders one [N] button per passage, in order", () => {
+    render(<DocCards docs={docs} busy={null} onDelete={noop} passages={passages()} />);
+    const btns = screen.getAllByRole("button", { name: /Show citation/ });
+    expect(btns.map((b) => b.getAttribute("aria-label"))).toEqual(["Show citation 1", "Show citation 2"]);
+    expect(btns.map((b) => b.textContent)).toEqual(["[1]", "[2]"]);
+  });
+
+  it("toggles aria-expanded and shows/hides that passage", async () => {
+    render(<DocCards docs={docs} busy={null} onDelete={noop} passages={passages()} />);
+    const b1 = screen.getByRole("button", { name: "Show citation 1" });
+    expect(b1.getAttribute("aria-expanded")).toBe("false");
+    expect(screen.queryByText("first passage")).toBeNull();
+    fireEvent.click(b1);
+    expect(b1.getAttribute("aria-expanded")).toBe("true");
+    expect(await screen.findByText("first passage")).toBeTruthy();
+    fireEvent.click(b1);
+    expect(b1.getAttribute("aria-expanded")).toBe("false");
+    await waitFor(() => expect(screen.queryByText("first passage")).toBeNull());
+  });
+
+  it("renders open passages in citation order, before the status badge", async () => {
+    render(<DocCards docs={docs} busy={null} onDelete={noop} passages={passages()} />);
+    fireEvent.click(screen.getByRole("button", { name: "Show citation 2" }));
+    fireEvent.click(screen.getByRole("button", { name: "Show citation 1" }));
+    const one = await screen.findByText("Citation 1");
+    const two = await screen.findByText("Citation 2");
+    const badge = screen.getAllByText("READY")[0];
+    const before = (a: Node, b: Node) => !!(a.compareDocumentPosition(b) & Node.DOCUMENT_POSITION_FOLLOWING);
+    expect(before(one, two)).toBe(true);
+    expect(before(two, badge)).toBe(true);
+  });
+
+  it("closes all open passages when a new passages map arrives", async () => {
+    const { rerender } = render(<DocCards docs={docs} busy={null} onDelete={noop} passages={passages()} />);
+    fireEvent.click(screen.getByRole("button", { name: "Show citation 1" }));
+    await screen.findByText("first passage");
+    rerender(<DocCards docs={docs} busy={null} onDelete={noop} passages={passages()} />);
+    expect(screen.getByRole("button", { name: "Show citation 1" }).getAttribute("aria-expanded")).toBe("false");
+    await waitFor(() => expect(screen.queryByText("first passage")).toBeNull());
   });
 });
 
