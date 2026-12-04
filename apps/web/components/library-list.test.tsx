@@ -1,5 +1,5 @@
 import { describe, it, expect, vi, afterEach } from "vitest";
-import { render, screen, fireEvent, within, waitFor } from "@testing-library/react";
+import { render, screen, fireEvent, within, waitFor, act } from "@testing-library/react";
 
 vi.mock("next/navigation", () => ({ useRouter: () => ({ refresh: vi.fn() }) }));
 vi.mock("sonner", () => ({ toast: { success: vi.fn(), error: vi.fn() } }));
@@ -115,6 +115,38 @@ describe("DocCards removal", () => {
     transitionEnd(wrapper, "grid-template-rows");
     expect(onRemoved).toHaveBeenCalledTimes(1);
     expect(onRemoved).toHaveBeenCalledWith("d1");
+  });
+
+  it("fades first, then collapses; the gap lives inside the clipped child; wrapper is inert", () => {
+    render(<DocCards docs={docs} busy={null} onDelete={noop} removing={new Set(["d1"])} />);
+    const wrapper = wrapperOf("Kyoto guide");
+    // transition-property is [grid-template-rows, opacity]; lists map positionally.
+    expect(wrapper.className).toContain("[transition-duration:100ms,150ms]");
+    expect(wrapper.className).toContain("[transition-delay:150ms,0s]"); // rows wait 150ms (the opacity duration); opacity starts at 0
+    expect(wrapper.hasAttribute("inert")).toBe(true);
+    const clipped = wrapper.querySelector(".overflow-hidden") as HTMLElement;
+    expect(clipped.className).not.toContain("pb-2");
+    expect(clipped.querySelector(":scope > .pb-2")).not.toBeNull();
+    expect(document.querySelectorAll("[data-removing]")[0].hasAttribute("inert")).toBe(true);
+  });
+
+  it("falls back to a timeout if transitionend never fires, and still fires once", () => {
+    vi.useFakeTimers();
+    try {
+      const onRemoved = vi.fn();
+      const { unmount } = render(<DocCards docs={docs} busy={null} onDelete={noop} removing={new Set(["d1"])} onRemoved={onRemoved} />);
+      act(() => { vi.advanceTimersByTime(399); });
+      expect(onRemoved).not.toHaveBeenCalled();
+      act(() => { vi.advanceTimersByTime(2); });
+      expect(onRemoved).toHaveBeenCalledTimes(1);
+      unmount();
+
+      const second = vi.fn();
+      render(<DocCards docs={docs} busy={null} onDelete={noop} removing={new Set(["d1"])} onRemoved={second} />);
+      transitionEnd(wrapperOf("Kyoto guide"), "grid-template-rows");
+      act(() => { vi.advanceTimersByTime(1000); });
+      expect(second).toHaveBeenCalledTimes(1);
+    } finally { vi.useRealTimers(); }
   });
 
   it("ignores transitionend from children or other properties", () => {

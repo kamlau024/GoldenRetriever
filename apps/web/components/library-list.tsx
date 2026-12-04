@@ -96,20 +96,24 @@ function CardWrap({ id, removing, onRemoved, children }: {
   const fire = () => { if (!fired.current) { fired.current = true; cb.current?.(id); } };
   useEffect(() => {
     if (!removing) { fired.current = false; return; }
-    if (prefersReducedMotion()) fire();
+    if (prefersReducedMotion()) { fire(); return; }
+    // Fallback if transitionend never fires (background tab, cancelled transition).
+    const t = setTimeout(fire, 400);
+    return () => clearTimeout(t);
   }, [removing]); // eslint-disable-line react-hooks/exhaustive-deps
   return (
     <div
       data-removing={removing ? "" : undefined}
       aria-hidden={removing || undefined}
+      inert={removing}
       onTransitionEnd={(e) => { if (removing && e.target === e.currentTarget && e.propertyName === "grid-template-rows") fire(); }}
       className={cn(
         "grid grid-rows-[1fr] transition-[grid-template-rows,opacity] duration-100 motion-reduce:transition-none",
-        removing && "pointer-events-none grid-rows-[0fr] opacity-0 [transition-duration:150ms,100ms] [transition-delay:0s,150ms]",
+        removing && "pointer-events-none grid-rows-[0fr] opacity-0 [transition-duration:100ms,150ms] [transition-delay:150ms,0s]",
       )}
     >
-      {/* pb-2 is the inter-card gap, so it collapses with the card; -mx/px keeps the card ring from being clipped */}
-      <div className="-mx-1 min-h-0 overflow-hidden px-1 pb-2">{children}</div>
+      {/* The inner pb-2 is the inter-card gap; it sits inside the clipped child so it collapses with the card. -mx/px keeps the ring from being clipped. */}
+      <div className="-mx-1 min-h-0 overflow-hidden px-1"><div className="pb-2">{children}</div></div>
     </div>
   );
 }
