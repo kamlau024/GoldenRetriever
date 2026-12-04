@@ -1,4 +1,4 @@
-import { describe, it, expect, beforeAll, afterAll } from "vitest";
+import { describe, it, expect, beforeAll, afterAll, vi } from "vitest";
 import { createDb } from "@gr/db";
 import { createUser, createKnowledgeBase, insertDocument, insertChunks, setDocumentReady } from "@gr/db/queries";
 import type { AiClient } from "@gr/ai";
@@ -62,8 +62,11 @@ describe("HybridRetriever", () => {
     });
 
     it("falls back to full-text hits when rerank throws", async () => {
+      const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
       const client = stub(async () => { throw new Error("boom"); });
       const hits = await new HybridRetriever(db, client).retrieve(kbId, "Tawaraya ryokan", { mode: "relevant" });
+      expect(warn).toHaveBeenCalledWith("[retrieval] reranker failed; falling back to full-text hits", expect.any(Error));
+      warn.mockRestore();
       expect(hits.length).toBeGreaterThan(0);
       for (const h of hits) {
         expect(h.content).toContain("Tawaraya");
@@ -72,8 +75,11 @@ describe("HybridRetriever", () => {
     });
 
     it("fallback returns [] for a query with no full-text match", async () => {
+      const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
       const client = stub(async () => { throw new Error("boom"); });
       const hits = await new HybridRetriever(db, client).retrieve(kbId, "xyzzy", { mode: "relevant" });
+      expect(warn).toHaveBeenCalled();
+      warn.mockRestore();
       expect(hits).toEqual([]);
     });
   });

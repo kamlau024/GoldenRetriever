@@ -174,6 +174,8 @@ function useInfiniteScroll(active: boolean, loading: boolean, onReach: () => voi
 interface SearchState {
   query: string;
   docs: SearchDoc[];
+  /** True when the search returned results (before any were deleted). */
+  hadResults: boolean;
   /** Built once per search response, so open citations survive re-renders and deletes. */
   passages: Map<string, SearchPassage[]>;
 }
@@ -198,7 +200,7 @@ function useLibrarySearch(kbId: string) {
       const body = (await res.json()) as { documents: (Omit<SearchDoc, "capturedAt"> & { capturedAt: string })[] };
       if (id !== reqId.current) return;
       const docs = body.documents.map(reviveDoc).filter((d) => !deleted.current.has(d.id));
-      setSearch({ query, docs, passages: new Map(docs.map((d) => [d.id, d.passages])) });
+      setSearch({ query, docs, hadResults: docs.length > 0, passages: new Map(docs.map((d) => [d.id, d.passages])) });
     } catch {
       if (id !== reqId.current) return;
       toast.error("Couldn't search");
@@ -261,7 +263,7 @@ export function LibraryList({ kbId, initialPage }: { kbId: string; initialPage: 
   }
 
   let empty: string | null = null;
-  if (search && search.docs.length === 0) empty = `No matches for “${search.query}”.`;
+  if (search && search.docs.length === 0) empty = search.hadResults ? "All matching documents were deleted." : `No matches for “${search.query}”.`;
   else if (search && visible.length === 0) empty = "No documents match your search and selected tags.";
   else if (settledEmpty) empty = "No documents match the selected tags.";
 

@@ -621,6 +621,22 @@ describe("LibraryList search", () => {
     expect(fetchedUrls(f)).toEqual(["/api/search", "/api/documents/d4"]);
   });
 
+  it("shows “All matching documents were deleted.” after deleting every result", async () => {
+    mockFetch({
+      "POST /api/search": { ok: true, body: { documents: [sdoc(tagged[1])] } },
+      "DELETE /api/documents/d4": { ok: true },
+    });
+    render(<LibraryList kbId="kb1" initialPage={page(tagged)} />);
+    search("kyoto");
+    await screen.findByText("Osaka food");
+    fireEvent.click(screen.getByRole("button", { name: "Delete" }));
+    fireEvent.click(within(await screen.findByRole("alertdialog")).getByRole("button", { name: "Delete" }));
+    await waitFor(() => expect(screen.getByText("Osaka food").closest("[data-removing]")?.getAttribute("data-removing")).toBe(""));
+    fireEvent(screen.getByText("Osaka food").closest("[data-removing]")!, Object.assign(new Event("transitionend", { bubbles: true }), { propertyName: "grid-template-rows" }));
+    expect(await screen.findByText("All matching documents were deleted.")).toBeTruthy();
+    expect(screen.queryByText(/No matches for/)).toBeNull();
+  });
+
   it("a search response that arrives after a delete does not bring the deleted card back", async () => {
     const pending = deferred();
     let call = 0;
