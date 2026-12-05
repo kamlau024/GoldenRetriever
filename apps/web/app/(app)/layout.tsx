@@ -11,7 +11,7 @@ export default function AppLayout({ children }: { children: ReactNode }) {
     <div className="min-h-screen bg-background">
       <header className="sticky top-0 z-40 border-b border-border bg-background/80 backdrop-blur">
         <div className="mx-auto flex max-w-3xl items-center justify-between gap-2 px-4 py-3">
-          <Link href="/" aria-label="GoldenRetriever home"><Logo /></Link>
+          <Link href="/about" aria-label="GoldenRetriever home"><Logo /></Link>
           <nav className="hidden items-center gap-5 sm:flex">
             <NavLink href="/" label="Library" />
             <NavLink href="/chat" label="Ask" />
