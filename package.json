@@ -5,6 +5,7 @@
   "scripts": {
     "build": "turbo run build",
     "test": "bash scripts/test.sh",
+    "deploy:prod": "node scripts/deploy.mjs",
     "test:raw": "vitest run",
     "test:watch": "vitest",
     "typecheck": "turbo run typecheck",

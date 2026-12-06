@@ -32,11 +32,20 @@ export function DogAvatar({ className }: { className?: string }) {
   );
 }
 
+function VersionPill() {
+  const version = process.env.NEXT_PUBLIC_APP_VERSION;
+  if (!version) return null;
+  return <span className="rounded-full border border-border bg-muted px-1.5 py-px text-[10px] font-medium leading-3 tracking-normal text-muted-foreground tabular-nums">{version}</span>;
+}
+
 export function Logo({ className }: { className?: string }) {
   return (
     <span className={cn("inline-flex items-center gap-2 font-semibold tracking-tight", className)}>
       <LogoMark />
-      <span className="hidden text-foreground sm:inline">GoldenRetriever</span>
+      <span className="flex flex-col items-end gap-0.5 leading-none">
+        <span className="hidden text-foreground sm:inline">GoldenRetriever</span>
+        <VersionPill />
+      </span>
     </span>
   );
 }
