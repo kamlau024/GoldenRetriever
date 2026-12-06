@@ -15,7 +15,7 @@ GoldenRetriever is a personal knowledge base with retrieval-augmented chat. You 
 </p>
 
 <p align="center">
-  <img src="docs/images/library.png" alt="The Library searched for potato and filtered by the cooking-tips tag, showing three matching recipe cards with numbered citations and their tags" width="720">
+  <img src="docs/images/library.png" alt="The Library searched for potato and filtered by the comfort-food tag, showing two matching recipe cards with numbered citations and their tags" width="720">
   <br><em>Library: search and tag filters work together, and numbered citations show why each card matched.</em>
 </p>
 
