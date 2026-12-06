@@ -7,23 +7,17 @@
 
 **[▶ Live demo](https://goldenretriever-web.vercel.app)**: sign up for a free account to try it.
 
-GoldenRetriever is a personal knowledge base with retrieval-augmented chat. You capture articles, PDFs, notes and bookmarks from the web app or your phone's Share Sheet. GoldenRetriever parses, chunks, embeds and auto-tags each item. When you ask a question, a hybrid search finds the most relevant passages and the model streams an answer that cites them. Click a citation to see the passage it came from.
+GoldenRetriever is a personal knowledge base with retrieval-augmented chat. You capture articles, PDFs, notes and bookmarks from the web app or your phone's Share Sheet. GoldenRetriever parses, chunks, embeds and auto-tags each item. To find something again, search your Library and narrow the results by tag, or ask a question and get a streamed answer that cites its sources. Either way, you can open a citation to see the passage it came from.
 
 <p align="center">
-  <img src="docs/images/ask-your-library.png" alt="Asking GoldenRetriever 'Do I have any recipe for cooking potatoes?' and getting a list of six saved recipes with citation links" width="720">
+  <img src="docs/images/ask-your-library.png" alt="Asking GoldenRetriever about potato recipes and getting a list of five saved recipes, each with citation links" width="720">
   <br><em>Ask your library: answers are grounded in what you saved, and each one links to its sources.</em>
 </p>
 
-<table>
-  <tr>
-    <td width="50%"><img src="docs/images/library.png" alt="Library view: saved recipe pages as cards with status, source type and AI-generated tags"></td>
-    <td width="50%"><img src="docs/images/keyword-search.png" alt="Library search: cards filtered to the matches for 'potato', with numbered citations to the matching passages"></td>
-  </tr>
-  <tr>
-    <td align="center"><em>Library: every capture is parsed and auto-tagged</em></td>
-    <td align="center"><em>Library search: relevance-judged matches with numbered citations</em></td>
-  </tr>
-</table>
+<p align="center">
+  <img src="docs/images/library.png" alt="The Library searched for potato and filtered by the cooking-tips tag, showing three matching recipe cards with numbered citations and their tags" width="720">
+  <br><em>Library: search and tag filters work together, and numbered citations show why each card matched.</em>
+</p>
 
 ## Why I built this
 
@@ -42,8 +36,11 @@ I built GoldenRetriever to test a product idea. Bookmarking a page worth revisit
 - **Grounded chat:** answers stream back with inline citation chips and popovers that show the source snippet. If nothing relevant is found, the model declines to answer rather than guess.
 - **Conversation memory:** you can opt in to having it extract facts about you and recall relevant past conversations. Facts can be viewed and deleted in Settings.
 - **Chat history:** conversations are saved, titled automatically, and can be renamed.
-- **Library:** a card layout with infinite scroll, tag filtering and delete.
-- **Library search:** one search box on the Library filters the cards to the matches an LLM judges relevant, best match first. It combines with tag filters in any order, and each card carries numbered citations that expand to show the matching passage.
+- **Library:** every save as a card with AI-generated tags, with infinite scroll and delete.
+- **Search and tag filtering in the Library:**
+  - One search box filters the cards to the matches an LLM judges relevant, best match first, across your whole library.
+  - Click a tag on any card to filter by it. Search and tags combine, in any order, and each can be cleared on its own.
+  - Each matching card carries numbered citations that slide open to show the passage that matched. You can open several to compare them.
 - **API tokens** for non-browser clients, plus a responsive, mobile-friendly UI with light and dark themes.
 
 ## Tech stack
@@ -75,6 +72,7 @@ flowchart LR
         PIPE[Ingest pipeline<br/>route → extract → chunk → embed → tag]
         RET[HybridRetriever<br/>dense + sparse → RRF → rerank]
         CHAT[Chat API<br/>streamed, cited answers + memory]
+        SEARCH[Library search API<br/>relevant matches only]
     end
 
     CONV[markitdown service<br/>Python]
@@ -88,6 +86,7 @@ flowchart LR
     PIPE --> GW
     PIPE --> DB
     CHAT --> RET --> DB
+    SEARCH --> RET
     RET --> GW
     CHAT --> GW
 ```
