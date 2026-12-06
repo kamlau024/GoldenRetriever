@@ -1,7 +1,7 @@
 "use client";
 import { useEffect, useRef } from "react";
 import Link from "next/link";
-import { LogoMark } from "@/components/logo";
+import { Logo, LogoMark } from "@/components/logo";
 import { ThemeToggle } from "@/components/theme-toggle";
 import { startLandingMotion } from "@/lib/landing/motion";
 import "./landing.css";
@@ -32,7 +32,7 @@ export function LandingPage({ signedIn }: { signedIn: boolean }) {
     <div className="landing" ref={root}>
       <header>
         <div className="wrap">
-          <a className="brand" href="#hero" aria-label="GoldenRetriever home"><LogoMark /><span>GoldenRetriever</span></a>
+          <a className="brand" href="#hero" aria-label="GoldenRetriever home"><Logo /></a>
           <nav>
             <a href="#how">How it works</a>
             <a href="#finding">Finding it again</a>

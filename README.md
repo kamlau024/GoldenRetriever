@@ -5,7 +5,7 @@
 
 **Save anything from the web, then ask questions of your own library and get answers grounded in what you saved, with citations.**
 
-**[▶ Live demo](https://goldenretriever-web.vercel.app)**: sign up for a free account to try it.
+**[▶ Live demo](https://goldenretriever-web.vercel.app)**: the home page walks you through how it works, and a free account lets you try it.
 
 GoldenRetriever is a personal knowledge base with retrieval-augmented chat. You capture articles, PDFs, notes and bookmarks from the web app or your phone's Share Sheet. GoldenRetriever parses, chunks, embeds and auto-tags each item. To find something again, search your Library and narrow the results by tag, or ask a question and get a streamed answer that cites its sources. Either way, you can open a citation to see the passage it came from.
 
@@ -27,6 +27,7 @@ I built GoldenRetriever to test a product idea. Bookmarking a page worth revisit
 
 ## Features
 
+- **Home page:** a public, scroll-animated tour of how saving and asking work. It follows your light or dark theme and stays static if you prefer reduced motion.
 - **Capture from anywhere**
   - Paste text, submit a URL (the server fetches and parses it), or drag and drop PDF/Office/image files.
   - **iOS Share Sheet** capture through an Apple Shortcut and a token-authenticated capture API ([setup guide](docs/ios-shortcut.md)).
@@ -124,12 +125,12 @@ sequenceDiagram
 - **Multi-tenant data model.** Every document, chunk and conversation belongs to a `knowledge_base`, and every route checks the caller's membership. Today each user has one personal base, but the schema already supports shared bases. Tests cover the IDOR cases (accessing another user's data).
 - **SSRF protection.** Because the server fetches URLs that users submit, [`url-safety.ts`](packages/ingest/src/url-safety.ts) resolves DNS and rejects private, loopback, link-local (including the cloud metadata IP), CGNAT and IPv4-mapped IPv6 addresses before fetching.
 - **Pluggable boundaries.** `AiClient`, `Converter`, `BlobStore` and `Retriever` are interfaces with in-memory or deterministic mock implementations. The whole test suite runs without Clerk, Blob, markitdown or any paid AI API.
-- **Spec → plan → test-driven development.** Each feature began as a design spec and an implementation plan (see [`docs/superpowers/`](docs/superpowers/)) and was built test-first. The suite has about 230 tests across 70+ files, including database integration tests against real Postgres + pgvector.
+- **Spec → plan → test-driven development.** Each feature began as a design spec and an implementation plan (see [`docs/superpowers/`](docs/superpowers/)) and was built test-first. The suite has about 350 tests across about 80 files, including database integration tests against real Postgres + pgvector.
 
 ## Repository layout
 
 ```
-apps/web/            Next.js app — UI, API routes, auth, services
+apps/web/            Next.js app — home page, UI, API routes, auth, services
 packages/
   config/            zod-validated environment + model selection
   core/              shared domain types
@@ -181,6 +182,15 @@ pnpm test -t "IDOR"              # by test name
 3. Sign up, add some content from the Library, and ask about it in Chat.
 
 File uploads also need `BLOB_READ_WRITE_TOKEN`, `MARKITDOWN_URL` and `MARKITDOWN_SECRET` (see [`services/convert`](services/convert/README.md)). Text and URL capture work without them.
+
+### Deploying and versions
+
+```bash
+git checkout main && git pull
+pnpm deploy:prod            # add --dry-run to preview
+```
+
+The header shows a version made of `v1.0.0` plus the number of the newest merged pull request: after merging PR #40, the deployed version is `v1.0.0.40`.
 
 ### Configuration
 
