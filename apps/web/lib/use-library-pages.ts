@@ -1,8 +1,9 @@
 "use client";
 import { useCallback, useEffect, useRef, useState } from "react";
+import type { LibraryFacets } from "@gr/core";
 import { reviveDoc, type LibraryDoc } from "@/lib/library-types";
 
-export interface LibraryPage { documents: LibraryDoc[]; nextCursor: string | null }
+export interface LibraryPage { documents: LibraryDoc[]; nextCursor: string | null; facets?: LibraryFacets }
 
 function pageUrl(tags: string[], cursor: string | null) {
   const qs: string[] = [];

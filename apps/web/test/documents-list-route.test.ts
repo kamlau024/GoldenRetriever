@@ -2,6 +2,7 @@ import { describe, it, expect, beforeAll, afterAll } from "vitest";
 import { randomUUID } from "node:crypto";
 import { NextRequest } from "next/server";
 import { createDb, schema } from "@gr/db";
+import { eq } from "drizzle-orm";
 import { createUser, getOrCreatePersonalKb, insertDocument, setDocumentReady, setDocumentTags } from "@gr/db/queries";
 import { hashToken } from "../lib/auth.js";
 import { GET } from "../app/api/documents/route.js";
@@ -86,5 +87,46 @@ describe("GET /api/documents", () => {
     const res = await get("?limit=abc");
     expect(res.status).toBe(400);
     expect(await res.json()).toEqual({ error: expect.any(String) });
+  });
+});
+
+describe("GET /api/documents filters", () => {
+  let filterToken: string;
+  let readyUrl: string, failedUrl: string, readyText: string;
+  type Filtered = Page & { facets?: unknown };
+  const FACETS = { status: { ready: 2, failed: 1 }, type: { url: 2, text: 1 } };
+  const fetchAs = (qs: string) => GET(new NextRequest(`http://localhost/api/documents${qs}`, { headers: { authorization: `Bearer ${filterToken}` } }));
+  const body = async (qs = "") => (await (await fetchAs(qs)).json()) as Filtered;
+
+  beforeAll(async () => {
+    const uid = await createUser(db, { id: `u_dlf_${run}`, email: `dlf_${run}@dl.dev` });
+    const kbId = await getOrCreatePersonalKb(db, uid);
+    filterToken = `grt_dlf_${run}`;
+    await db.insert(schema.apiTokens).values({ id: `tok_dlf_${run}`, userId: uid, name: "t", tokenHash: hashToken(filterToken) });
+    const add = (captureMode: string) => insertDocument(db, { kbId, addedBy: uid, kind: "text", captureMode, sourceUrl: null, title: captureMode });
+    readyUrl = await add("url_fetch");
+    await setDocumentReady(db, readyUrl, { wordCount: 1, lang: "en" });
+    failedUrl = await add("full_dom");
+    await db.update(schema.documents).set({ status: "failed" }).where(eq(schema.documents.id, failedUrl));
+    readyText = await add("selection");
+    await setDocumentReady(db, readyText, { wordCount: 1, lang: "en" });
+  });
+
+  it("filters by status and type", async () => {
+    expect((await body("?status=ready&type=url")).documents.map((d) => d.id)).toEqual([readyUrl]);
+    expect((await body("?type=url")).documents.map((d) => d.id)).toEqual([failedUrl, readyUrl]);
+    expect((await body("?status=ready,,failed")).documents.map((d) => d.id)).toEqual([readyText, failedUrl, readyUrl]);
+  });
+  it("includes whole-library counts on the first page only, ignoring active filters", async () => {
+    const first = await body("?status=failed&limit=1");
+    expect(first.facets).toEqual(FACETS);
+    const paged = await body("?limit=1");
+    const next = await body(`?limit=1&cursor=${encodeURIComponent(paged.nextCursor!)}`);
+    expect(next.facets).toBeUndefined();
+  });
+  it.each(["?status=bogus", "?type=pdf", "?status=ready,bogus"])("400 for %s", async (qs) => {
+    const res = await fetchAs(qs);
+    expect(res.status).toBe(400);
+    expect(await res.json()).toEqual({ error: "invalid filter" });
   });
 });
