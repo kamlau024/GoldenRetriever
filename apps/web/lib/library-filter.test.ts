@@ -44,3 +44,17 @@ describe("filterSearchResults", () => {
     expect(ids(ab)).toEqual(["d3", "d2"]);
   });
 });
+
+describe("filterSearchResults with status and type filters", () => {
+  const d = (id: string, status: string, captureMode: string, tags: string[] = []): SearchDoc => ({ ...doc(id, tags), status, captureMode });
+  const docs = [d("f1", "failed", "url_fetch", ["a"]), d("r1", "ready", "selection"), d("r2", "ready", "full_dom", ["a"]), d("p1", "pending", "upload")];
+
+  it("is OR within a group and AND across groups and tags, keeping order", () => {
+    expect(ids(filterSearchResults(docs, [], { status: ["ready", "failed"], type: [] }))).toEqual(["f1", "r1", "r2"]);
+    expect(ids(filterSearchResults(docs, [], { status: ["ready"], type: ["url", "text"] }))).toEqual(["r1", "r2"]);
+    expect(ids(filterSearchResults(docs, ["a"], { status: ["ready"], type: [] }))).toEqual(["r2"]);
+  });
+  it("treats full_dom captures as URL", () => {
+    expect(ids(filterSearchResults(docs, [], { status: [], type: ["url"] }))).toEqual(["f1", "r2"]);
+  });
+});
