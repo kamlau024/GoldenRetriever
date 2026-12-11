@@ -682,3 +682,128 @@ describe("LibraryList search", () => {
     expect(screen.queryByRole("button", { name: "Clear search" })).toBeNull();
   });
 });
+
+// ---- LibraryList (status and type filters) ----
+
+describe("LibraryList filters", () => {
+  beforeEach(() => { FakeIO.instances = []; vi.stubGlobal("IntersectionObserver", FakeIO); vi.clearAllMocks(); });
+  afterEach(() => vi.unstubAllGlobals());
+
+  const failed: LibraryDoc = { id: "f1", title: "Broken link", sourceUrl: null, kind: "web", captureMode: "url_fetch", status: "failed", capturedAt: new Date("2026-06-25T00:00:00Z"), tags: [] };
+  const all = [...tagged, failed];
+  const facets = { status: { ready: 3, failed: 1 }, type: { url: 3, text: 1 } };
+  const withFacets = (ds: unknown[], nextCursor: string | null = null, f = facets) => ({ documents: ds, nextCursor, facets: f });
+  const openPanel = async () => {
+    fireEvent.click(screen.getByRole("button", { name: /^filter$/i }));
+    return screen.findByRole("dialog");
+  };
+  const applyFilters = async (...names: string[]) => {
+    const panel = await openPanel();
+    for (const name of names) fireEvent.click(within(panel).getByRole("checkbox", { name }));
+    fireEvent.click(within(panel).getByRole("button", { name: "Apply" }));
+  };
+  const removeFilter = (label: string) => fireEvent.click(screen.getByRole("button", { name: `Remove ${label} filter` }));
+
+  it("puts the Filter button below the search box", () => {
+    mockFetch({});
+    render(<LibraryList kbId="kb1" initialPage={withFacets(all)} />);
+    const search = screen.getByPlaceholderText("Search your library…");
+    const filter = screen.getByRole("button", { name: /^filter$/i });
+    expect(search.compareDocumentPosition(filter) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+  });
+
+  it("Apply reloads page 1 with status and type, and infinite scroll keeps them with the cursor", async () => {
+    const f = mockFetch({
+      "GET /api/documents?status=ready&type=url": { ok: true, body: withFacets(json([tagged[0]]), "c9") },
+      "GET /api/documents?status=ready&type=url&cursor=c9": { ok: true, body: page(json([tagged[1]])) },
+    });
+    render(<LibraryList kbId="kb1" initialPage={withFacets(all)} />);
+    await applyFilters("Ready (3)", "URL (3)");
+    await waitFor(() => expect(screen.queryByText("Broken link")).toBeNull());
+    expect(await screen.findByText("Kyoto guide")).toBeTruthy();
+    await waitFor(() => expect(sentinel()).not.toBeNull());
+    intersect();
+    expect(await screen.findByText("Osaka food")).toBeTruthy();
+    expect(fetchedUrls(f)).toEqual(["/api/documents?status=ready&type=url", "/api/documents?status=ready&type=url&cursor=c9"]);
+  });
+
+  it("removing a pill reloads without that value", async () => {
+    const f = mockFetch({
+      "GET /api/documents?status=failed": { ok: true, body: withFacets(json([failed])) },
+      "GET /api/documents": { ok: true, body: withFacets(json(all)) },
+    });
+    render(<LibraryList kbId="kb1" initialPage={withFacets(all)} />);
+    await applyFilters("Failed (1)");
+    await waitFor(() => expect(screen.queryByText("Kyoto guide")).toBeNull());
+    removeFilter("Failed");
+    expect(await screen.findByText("Kyoto guide")).toBeTruthy();
+    expect(fetchedUrls(f)).toEqual(["/api/documents?status=failed", "/api/documents"]);
+  });
+
+  it("ignores a next page that arrives after the filters changed", async () => {
+    const old = deferred();
+    mockFetch({
+      "GET /api/documents?cursor=c1": () => old.promise,
+      "GET /api/documents?status=failed": { ok: true, body: withFacets(json([failed])) },
+    });
+    render(<LibraryList kbId="kb1" initialPage={withFacets(tagged, "c1")} />);
+    intersect();
+    await applyFilters("Failed (1)");
+    expect(await screen.findByText("Broken link")).toBeTruthy();
+    await act(async () => { old.resolve({ ok: true, body: page(json(more)) }); });
+    expect(screen.queryByText("Page two doc")).toBeNull();
+  });
+
+  it("during a search, narrows the results with no request, and reloads with the filters when cleared", async () => {
+    const results = { documents: json(all).map((d) => ({ ...d, passages: [] })) };
+    const f = mockFetch({
+      "POST /api/search": { ok: true, body: results },
+      "GET /api/documents?status=failed": { ok: true, body: withFacets(json([failed])) },
+    });
+    render(<LibraryList kbId="kb1" initialPage={withFacets(all)} />);
+    fireEvent.change(screen.getByPlaceholderText("Search your library…"), { target: { value: "x" } });
+    fireEvent.click(screen.getByRole("button", { name: "Search" }));
+    await waitFor(() => expect(screen.getByRole("button", { name: "Clear search" })).toBeTruthy());
+    await applyFilters("Failed (1)");
+    await waitFor(() => expect(screen.queryByText("Kyoto guide")).toBeNull());
+    expect(screen.getByText("Broken link")).toBeTruthy();
+    expect(fetchedUrls(f)).toEqual(["/api/search"]);
+    fireEvent.click(screen.getByRole("button", { name: "Clear search" }));
+    expect(await screen.findByText("Broken link")).toBeTruthy();
+    expect(fetchedUrls(f)).toEqual(["/api/search", "/api/documents?status=failed"]);
+  });
+
+  it("drops the counts after a delete, keeping an applied value listed at zero", async () => {
+    mockFetch({
+      "GET /api/documents?status=failed": { ok: true, body: withFacets(json([failed])) },
+      "DELETE /api/documents/f1": { ok: true },
+    });
+    render(<LibraryList kbId="kb1" initialPage={withFacets(all)} />);
+    await applyFilters("Failed (1)");
+    await waitFor(() => expect(screen.queryByText("Kyoto guide")).toBeNull());
+    fireEvent.click(screen.getByRole("button", { name: "Delete" }));
+    fireEvent.click(within(await screen.findByRole("alertdialog")).getByRole("button", { name: "Delete" }));
+    await waitFor(() => expect(document.querySelector("[data-removing='']")).not.toBeNull());
+    fireEvent(document.querySelector("[data-removing='']")!, Object.assign(new Event("transitionend", { bubbles: true }), { propertyName: "grid-template-rows" }));
+    expect(await screen.findByText("No documents match your filters.")).toBeTruthy();
+    expect(screen.getByPlaceholderText("Search your library…")).toBeTruthy();
+    expect(screen.getByRole("button", { name: "Remove Failed filter" })).toBeTruthy();
+    expect(screen.queryByText(/nothing saved yet/i)).toBeNull();
+    const panel = await openPanel();
+    expect(within(panel).getByRole("checkbox", { name: "Failed (0)" })).toBeTruthy();
+    expect(within(panel).getByRole("checkbox", { name: "URL (2)" })).toBeTruthy();
+  });
+
+  it("takes new counts from a refreshed server page and keeps the filters", async () => {
+    const newer = { status: { ready: 4, failed: 1 }, type: { url: 4, text: 1 } };
+    const f = mockFetch({ "GET /api/documents?status=ready": { ok: true, body: withFacets(json(tagged), null, newer) } });
+    const { rerender } = render(<LibraryList kbId="kb1" initialPage={withFacets(all)} />);
+    await applyFilters("Ready (3)");
+    await waitFor(() => expect(f).toHaveBeenCalledTimes(1));
+    rerender(<LibraryList kbId="kb1" initialPage={withFacets(all, null, newer)} />);
+    await waitFor(() => expect(f).toHaveBeenCalledTimes(2));
+    expect(screen.getByRole("button", { name: "Remove Ready filter" })).toBeTruthy();
+    const panel = await openPanel();
+    expect(within(panel).getByRole("checkbox", { name: "Ready (4)" })).toBeTruthy();
+  });
+});
