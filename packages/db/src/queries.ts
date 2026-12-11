@@ -1,6 +1,7 @@
 import { randomUUID } from "node:crypto";
 import { and, eq, desc, inArray, sql } from "drizzle-orm";
 import type { drizzle } from "drizzle-orm/postgres-js";
+import { TYPE_CAPTURE_MODES, sourceTypeOf, type DocStatus, type LibraryFacets, type SourceType } from "@gr/core";
 import { users, knowledgeBases, kbMembers, documents, chunks, conversations, messages, tags, documentTags, memories } from "./schema.js";
 import type { NewChunk } from "./schema.js";
 
@@ -156,10 +157,11 @@ function decodeCursor(cursor: string): { ts: string; id: string } {
 
 /** Keyset page of a KB's documents, newest first (created_at desc, id desc). The cursor carries
  *  created_at as Postgres text (microsecond precision) — a JS Date would truncate to ms and skip or
- *  repeat rows that share a millisecond. `tags` is an AND filter. */
+ *  repeat rows that share a millisecond. `tags` is an AND filter; `status` and `type` each match any
+ *  of their values, and all three combine with AND. */
 export async function listLibraryPage(
   db: Db, kbId: string,
-  opts: { tags?: string[]; cursor?: string | null; limit?: number } = {},
+  opts: { tags?: string[]; status?: DocStatus[]; type?: SourceType[]; cursor?: string | null; limit?: number } = {},
 ): Promise<{ documents: LibraryDocRow[]; nextCursor: string | null }> {
   const limit = Math.min(100, Math.max(1, Math.trunc(opts.limit ?? 30) || 30));
   const conds = [eq(documents.kbId, kbId)];
@@ -167,6 +169,8 @@ export async function listLibraryPage(
     const c = decodeCursor(opts.cursor);
     conds.push(sql`(${documents.createdAt}, ${documents.id}) < (${c.ts}::timestamptz, ${c.id})`);
   }
+  if (opts.status?.length) conds.push(inArray(documents.status, opts.status));
+  if (opts.type?.length) conds.push(inArray(documents.captureMode, opts.type.flatMap((t) => [...TYPE_CAPTURE_MODES[t]])));
   const wanted = [...new Set(opts.tags ?? [])];
   if (wanted.length > 0) {
     conds.push(sql`${documents.id} IN (
@@ -187,6 +191,21 @@ export async function listLibraryPage(
     ? Buffer.from(`${last.cursorTs}|${last.id}`).toString("base64url") : null;
   const docs = await attachTags(db, page.map(({ cursorTs: _ts, ...d }) => d));
   return { documents: docs, nextCursor };
+}
+
+/** How many of a KB's documents have each status and type, for the filter panel. */
+export async function getLibraryFacets(db: Db, kbId: string): Promise<LibraryFacets> {
+  const rows = await db.select({
+    status: documents.status, captureMode: documents.captureMode, count: sql<number>`count(*)::int`,
+  }).from(documents).where(eq(documents.kbId, kbId)).groupBy(documents.status, documents.captureMode);
+  const facets: LibraryFacets = { status: {}, type: {} };
+  for (const r of rows) {
+    const status = r.status as DocStatus;
+    facets.status[status] = (facets.status[status] ?? 0) + r.count;
+    const type = sourceTypeOf(r.captureMode);
+    if (type) facets.type[type] = (facets.type[type] ?? 0) + r.count;
+  }
+  return facets;
 }
 
 /** Card fields + tags for the given ids, restricted to `kbId`. Order unspecified. */

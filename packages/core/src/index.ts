@@ -2,6 +2,27 @@ export type CaptureMode = "full_dom" | "selection" | "url_fetch" | "upload";
 export type DocumentKind = "web" | "pdf" | "document" | "image" | "text";
 export type DocumentStatus = "pending" | "processing" | "ready" | "failed";
 
+// ── Library filters ─────────────────────────────────────────────────────────
+// Shared by the queries, the API and the browser, so this file stays dependency-free.
+export const STATUS_VALUES = ["ready", "failed", "pending", "processing", "queued"] as const;
+export type DocStatus = (typeof STATUS_VALUES)[number];
+
+/** The "type" a user filters by (the card's source badge) and the capture modes it covers. */
+export const TYPE_CAPTURE_MODES = {
+  text: ["selection"],
+  url: ["url_fetch", "full_dom"],
+  file: ["upload"],
+} as const;
+export type SourceType = keyof typeof TYPE_CAPTURE_MODES;
+export const TYPE_VALUES = Object.keys(TYPE_CAPTURE_MODES) as SourceType[];
+
+export interface LibraryFilters { status: DocStatus[]; type: SourceType[] }
+export interface LibraryFacets { status: Partial<Record<DocStatus, number>>; type: Partial<Record<SourceType, number>> }
+
+export function sourceTypeOf(captureMode: string): SourceType | null {
+  return TYPE_VALUES.find((t) => (TYPE_CAPTURE_MODES[t] as readonly string[]).includes(captureMode)) ?? null;
+}
+
 /** Result of converting any source format to markdown. */
 export interface ConvertedContent {
   title: string | null;
