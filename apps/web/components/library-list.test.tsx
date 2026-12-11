@@ -692,7 +692,7 @@ describe("LibraryList filters", () => {
   const failed: LibraryDoc = { id: "f1", title: "Broken link", sourceUrl: null, kind: "web", captureMode: "url_fetch", status: "failed", capturedAt: new Date("2026-06-25T00:00:00Z"), tags: [] };
   const all = [...tagged, failed];
   const facets = { status: { ready: 3, failed: 1 }, type: { url: 3, text: 1 } };
-  const withFacets = (ds: unknown[], nextCursor: string | null = null, f = facets) => ({ documents: ds, nextCursor, facets: f });
+  const withFacets = <T,>(ds: T[], nextCursor: string | null = null, f = facets) => ({ documents: ds, nextCursor, facets: f });
   const openPanel = async () => {
     fireEvent.click(screen.getByRole("button", { name: /^filter$/i }));
     return screen.findByRole("dialog");
