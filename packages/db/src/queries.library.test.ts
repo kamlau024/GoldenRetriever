@@ -3,8 +3,10 @@ import { randomUUID } from "node:crypto";
 import { createDb } from "./client.js";
 import {
   createUser, createKnowledgeBase, insertDocument, setDocumentTags,
-  listLibraryPage, getLibraryDocsByIds, InvalidCursorError,
+  listLibraryPage, getLibraryDocsByIds, getLibraryFacets, InvalidCursorError,
 } from "./queries.js";
+import { eq } from "drizzle-orm";
+import { documents } from "./schema.js";
 
 const URL = process.env.DATABASE_URL ?? "postgres://gr:gr@localhost:5433/gr_test";
 const { db, sql } = createDb(URL);
@@ -131,5 +133,69 @@ describe("getLibraryDocsByIds", () => {
     expect(rows[0]).toMatchObject({ id: mine, title: "Mine", tags: ["x"], kind: "text", status: "pending", captureMode: "selection" });
     expect(rows[0]!.capturedAt).toBeInstanceOf(Date);
     expect(await getLibraryDocsByIds(db, kbId, [])).toEqual([]);
+  });
+});
+
+describe("library filters", () => {
+  const setStatus = (id: string, status: string) =>
+    db.update(documents).set({ status }).where(eq(documents.id, id));
+  const add = async (kbId: string, captureMode: string, status = "ready") => {
+    const id = await insertDocument(db, { kbId, addedBy: uid, kind: "text", captureMode, sourceUrl: null, title: "F" });
+    await setStatus(id, status);
+    return id;
+  };
+  const ids = async (kbId: string, opts: Parameters<typeof listLibraryPage>[2]) =>
+    (await listLibraryPage(db, kbId, opts)).documents.map((d) => d.id).sort();
+
+  it("status filter is OR within the group", async () => {
+    const kbId = await newKb();
+    const ready = await add(kbId, "selection", "ready");
+    const failed = await add(kbId, "selection", "failed");
+    await add(kbId, "selection", "pending");
+    expect(await ids(kbId, { status: ["ready", "failed"] })).toEqual([ready, failed].sort());
+  });
+
+  it("type filter maps capture modes, full_dom counting as URL", async () => {
+    const kbId = await newKb();
+    await add(kbId, "selection");
+    const fetched = await add(kbId, "url_fetch");
+    const dom = await add(kbId, "full_dom");
+    await add(kbId, "upload");
+    expect(await ids(kbId, { type: ["url"] })).toEqual([fetched, dom].sort());
+  });
+
+  it("status, type and tags combine with AND", async () => {
+    const kbId = await newKb();
+    const hit = await add(kbId, "url_fetch");
+    const wrongStatus = await add(kbId, "url_fetch", "failed");
+    const wrongType = await add(kbId, "selection");
+    await add(kbId, "url_fetch"); // untagged
+    for (const id of [hit, wrongStatus, wrongType]) await setDocumentTags(db, kbId, id, ["a"]);
+    expect(await ids(kbId, { status: ["ready"], type: ["url"], tags: ["a"] })).toEqual([hit]);
+  });
+
+  it("pages under a filter with no gaps or repeats", async () => {
+    const kbId = await newKb();
+    const matching: string[] = [];
+    for (let i = 0; i < 5; i++) matching.push(await add(kbId, "url_fetch"));
+    for (let i = 0; i < 3; i++) await add(kbId, "selection");
+    const seen: string[] = [];
+    let cursor: string | null = null;
+    do {
+      const page = await listLibraryPage(db, kbId, { type: ["url"], limit: 2, cursor });
+      seen.push(...page.documents.map((d) => d.id));
+      cursor = page.nextCursor;
+    } while (cursor);
+    expect(seen).toEqual([...matching].reverse());
+  });
+
+  it("facets count the whole kb and only that kb", async () => {
+    const kbId = await newKb();
+    await add(kbId, "selection");
+    await add(kbId, "url_fetch");
+    await add(kbId, "full_dom", "failed");
+    await add(kbId, "upload");
+    await add(await newKb(), "upload", "failed");
+    expect(await getLibraryFacets(db, kbId)).toEqual({ status: { ready: 3, failed: 1 }, type: { text: 1, url: 2, file: 1 } });
   });
 });

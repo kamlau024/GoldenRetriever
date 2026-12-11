@@ -17,8 +17,10 @@ import { safeHref } from "@/components/chat";
 import { PassageCard } from "@/components/passage-card";
 import { LibrarySearchForm } from "@/components/library-search-form";
 import { reviveDoc, type LibraryDoc, type SearchDoc, type SearchPassage } from "@/lib/library-types";
+import { LibraryFilterMenu } from "@/components/library-filter-menu";
+import type { LibraryFilters } from "@gr/core";
 import { filterSearchResults } from "@/lib/library-filter";
-import { useLibraryPages, type LibraryPage } from "@/lib/use-library-pages";
+import { useLibraryPages, NO_FILTERS, type LibraryPage } from "@/lib/use-library-pages";
 
 function TitleLink({ doc }: { doc: LibraryDoc }) {
   const href = safeHref(doc.sourceUrl);
@@ -223,11 +225,13 @@ function useLibrarySearch(kbId: string) {
 export function LibraryList({ kbId, initialPage }: { kbId: string; initialPage: LibraryPage }) {
   const [busy, setBusy] = useState<string | null>(null);
   const [selected, setSelected] = useState<Set<string>>(new Set());
+  const [filters, setFilters] = useState<LibraryFilters>(NO_FILTERS);
+  const filtered = filters.status.length > 0 || filters.type.length > 0;
   const [removing, setRemoving] = useState<Set<string>>(new Set());
   const selectedArr = [...selected];
   const { search, pending, run, clear, removeDoc } = useLibrarySearch(kbId);
   const browsing = search === null;
-  const { docs, loading, error, hasMore, loadMore, retry, reload, removeLocal } = useLibraryPages(initialPage, selectedArr, browsing);
+  const { docs, loading, error, hasMore, loadMore, retry, reload, removeLocal, facets, forget } = useLibraryPages(initialPage, selectedArr, filters, browsing);
   const showSentinel = browsing && hasMore && !error;
   const sentinelRef = useInfiniteScroll(showSentinel, loading, loadMore);
 
@@ -241,6 +245,8 @@ export function LibraryList({ kbId, initialPage }: { kbId: string; initialPage: 
     } finally { setBusy(null); }
   }
   const onRemoved = (id: string) => {
+    const doc = docs.find((d) => d.id === id) ?? search?.docs.find((d) => d.id === id);
+    if (doc) forget(doc);
     removeLocal(id);
     removeDoc(id);
     setRemoving((s) => { const n = new Set(s); n.delete(id); return n; });
@@ -251,9 +257,9 @@ export function LibraryList({ kbId, initialPage }: { kbId: string; initialPage: 
   const removeTag = (t: string) => setSelected((s) => { const n = new Set(s); n.delete(t); return n; });
   const clearTags = () => setSelected(new Set());
 
-  const visible = search ? filterSearchResults(search.docs, selectedArr) : docs;
+  const visible = search ? filterSearchResults(search.docs, selectedArr, filters) : docs;
   const settledEmpty = browsing && docs.length === 0 && !loading && !error && !hasMore;
-  if (settledEmpty && selectedArr.length === 0) {
+  if (settledEmpty && selectedArr.length === 0 && !filtered) {
     return (
       <Card className="flex flex-col items-center gap-2 p-10 text-center">
         <FileText className="size-8 text-muted-foreground" />
@@ -264,12 +270,13 @@ export function LibraryList({ kbId, initialPage }: { kbId: string; initialPage: 
 
   let empty: string | null = null;
   if (search && search.docs.length === 0) empty = search.hadResults ? "All matching documents were deleted." : `No matches for “${search.query}”.`;
-  else if (search && visible.length === 0) empty = "No documents match your search and selected tags.";
-  else if (settledEmpty) empty = "No documents match the selected tags.";
+  else if (search && visible.length === 0) empty = filtered ? "No documents match your filters." : "No documents match your search and selected tags.";
+  else if (settledEmpty) empty = filtered ? "No documents match your filters." : "No documents match the selected tags.";
 
   return (
     <div className="space-y-3" aria-busy={(browsing && loading) || undefined}>
       <LibrarySearchForm pending={pending} active={!browsing} onSearch={(q) => void run(q)} onClear={clearSearch} />
+      <LibraryFilterMenu filters={filters} facets={facets} onChange={setFilters} />
 
       {selectedArr.length > 0 && (
         <div className="flex flex-wrap items-center gap-2">

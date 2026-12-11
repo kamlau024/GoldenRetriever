@@ -41,6 +41,7 @@ I built GoldenRetriever to test a product idea. Bookmarking a page worth revisit
 - **Search and tag filtering in the Library:**
   - One search box filters the cards to the matches an LLM judges relevant, best match first, across your whole library.
   - Click a tag on any card to filter by it. Search and tags combine, in any order, and each can be cleared on its own.
+  - A Filter button narrows by status and type, with a count for each value. Applied filters show as removable pills.
   - Each matching card carries numbered citations that slide open to show the passage that matched. You can open several to compare them.
 - **API tokens** for non-browser clients, plus a responsive, mobile-friendly UI with light and dark themes.
 
